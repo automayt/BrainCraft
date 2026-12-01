@@ -2,7 +2,7 @@ import type { IncomingMessage } from 'node:http'
 import { describe, expect, it } from 'vitest'
 import { AiGate } from './aiProxy'
 import { req, res } from './accounts/fakes'
-import { type Embedder, VoiceBook, Voices, wavSamples } from './speakers'
+import { type Embedder, VoiceBook, Voices, selfAlike, wavSamples } from './speakers'
 import { Transcriber } from './transcribe'
 
 /** A 16-bit WAV of `seconds` of sound, as the app sends, with `channels` channels. */
@@ -328,6 +328,183 @@ describe('telling voices apart', () => {
   })
 })
 
+describe('how alike is alike, fitted to a conversation’s sound', () => {
+  /** Two people who sound `alike` to the speaker model (as everyone does through one microphone), each always the same. */
+  const pair = (alike: number) => [Float32Array.from([1, 0, 0]), Float32Array.from([alike, Math.sqrt(1 - alike * alike), 0])]
+  const close = (x: number, to: number) => expect(Math.abs(x - to)).toBeLessThan(0.006)
+
+  it('measures a phrase against itself: its first three seconds and its last', () => {
+    const heard: number[] = []
+    // A model that hears the first half of a recording one way and the rest another.
+    const embedder = (turn: number): Embedder => ({
+      embed: (s) => {
+        heard.push(s.length)
+        return s[0] > 0 ? Float32Array.from([1, 0]) : Float32Array.from([Math.cos(turn), Math.sin(turn)])
+      },
+    })
+    const phrase = (seconds: number) => Float32Array.from({ length: seconds * 16000 }, (_, k) => (k < seconds * 8000 ? 0.5 : -0.5))
+    close(selfAlike(embedder(0.5), phrase(8), 16000)!, Math.cos(0.5))
+    // Three seconds from each end, whatever the phrase's length.
+    expect(heard).toEqual([48000, 48000])
+    close(selfAlike(embedder(0), phrase(20), 16000)!, 1)
+    // Too short to have two ends: nothing to say.
+    expect(selfAlike(embedder(0.5), phrase(6), 16000)).toBeNull()
+    expect(selfAlike(embedder(0.5), new Float32Array(1000), 16000)).toBeNull()
+    // Nor when the model can't make anything of an end.
+    expect(selfAlike({ embed: () => null }, phrase(8), 16000)).toBeNull()
+  })
+
+  it('tells apart people the settings alone would take for one, where everyone sounds alike', () => {
+    const [a, b] = pair(0.8)
+    // As it was: 0.8 alike is over the 0.72 a phrase needs, so the second person is the first.
+    const plain = new Voices()
+    plain.place('m', a, 8)
+    expect(plain.place('m', a, 8)).toBe(1)
+    expect(plain.place('m', b, 8)).toBe(1)
+    expect(plain.barsOf('m')).toEqual({ threshold: 0.72, same: 0.87 })
+    expect(plain.fitted()).toBeNull()
+    // Fitted: a voice here is 0.76 alike to itself, so different people at 0.8 are far from one.
+    const v = new Voices({ fit: true })
+    v.place('m', a, 8, null, 'p1', 0.76)
+    expect(v.place('m', a, 8, null, 'p2', 0.76)).toBe(1)
+    expect(v.place('m', b, 8, null, 'p3', 0.76)).toBeNull()
+    expect(v.place('m', b, 8, null, 'p4', 0.76)).toBe(2)
+    expect(v.place('m', a, 8, null, 'p5', 0.76)).toBe(1)
+    expect(v.placed('m')).toEqual([['p1', 1], ['p3', 2]])
+    // (1 - 0.76) against the usual (1 - 0.52): the bars are half as far from 1.
+    const bars = v.barsOf('m')!
+    close(bars.threshold, 0.86)
+    close(bars.same, 0.935)
+    expect(v.merged('m')).toEqual([])
+  })
+
+  it('starts strict, before a conversation has shown what it sounds like', () => {
+    const [a, b] = pair(0.8)
+    const v = new Voices({ fit: true })
+    // Nothing long enough to measure yet: two people at 0.8 still aren't one.
+    v.place('m', a, 4)
+    expect(v.place('m', a, 4)).toBe(1)
+    expect(v.place('m', b, 4)).toBeNull()
+    expect(v.place('m', b, 4)).toBe(2)
+    close(v.barsOf('m')!.threshold, 1 - 0.28 * 0.55)
+    // One or two measures aren't gone by yet either.
+    v.place('m', a, 8, null, 'p', 0.3)
+    v.place('m', a, 8, null, 'q', 0.3)
+    close(v.barsOf('m')!.threshold, 1 - 0.28 * 0.55)
+    v.place('m', a, 8, null, 'r', 0.3)
+    expect(v.barsOf('m')!.threshold).toBeLessThan(0.7)
+  })
+
+  it('goes by the middle of what it has measured, so a phrase two people shared doesn’t move it', () => {
+    const v = new Voices({ fit: true })
+    const [a] = pair(0.8)
+    // (Nor one of somebody holding a note.)
+    for (const self of [0.76, 0.99, 0.1, 0.76, 0.05, 0.76, 0.97]) v.place('m', a, 8, null, undefined, self)
+    close(v.barsOf('m')!.threshold, 0.86)
+    // What isn't a number isn't a measure.
+    v.place('m', a, 8, null, undefined, null)
+    v.place('m', a, 8, null, undefined, Number.NaN)
+    close(v.barsOf('m')!.threshold, 0.86)
+    for (let k = 0; k < 3; k++) v.place('n', a, 8, null, undefined, Number.NaN)
+    close(v.barsOf('n')!.threshold, 1 - 0.28 * 0.55)
+  })
+
+  it('goes no further than a little slacker than the settings, or a good deal stricter', () => {
+    const [a] = pair(0.8)
+    const noisy = new Voices({ fit: true })
+    for (let k = 0; k < 5; k++) noisy.place('m', a, 8, null, undefined, 0.1)
+    // (1 - 0.1) / (1 - 0.52) would be 1.9: held to 1.2.
+    close(noisy.barsOf('m')!.threshold, 1 - 0.28 * 1.2)
+    close(noisy.barsOf('m')!.same, 1 - 0.13 * 1.2)
+    const clean = new Voices({ fit: true })
+    for (let k = 0; k < 5; k++) clean.place('m', a, 8, null, undefined, 0.99)
+    close(clean.barsOf('m')!.threshold, 1 - 0.28 * 0.3)
+  })
+
+  it('fits how alike two voices must grow to be one person, too', () => {
+    const turn = (degrees: number) => Float32Array.from([Math.cos((degrees * Math.PI) / 180), Math.sin((degrees * Math.PI) / 180), 0])
+    // Two people 0.8 alike, then the second heard once sounding nearer the first: the two voices are 0.854 alike.
+    const hear = (v: Voices, self?: number) => {
+      v.place('m', turn(0), 8, null, undefined, self)
+      v.place('m', turn(0), 8, null, undefined, self)
+      v.place('m', turn(36.87), 8, null, undefined, self)
+      v.place('m', turn(36.87), 8, null, undefined, self)
+      return v.place('m', turn(20), 8, null, undefined, self)
+    }
+    // With these bars as they stand, that's over 0.85: one person.
+    const plain = new Voices({ threshold: 0.86, same: 0.85 })
+    expect(hear(plain)).toBe(1)
+    expect(plain.merged('m')).toEqual([[2, 1]])
+    // Fitted to sound in which a voice is 0.76 alike to itself, the same setting asks for 0.925: still two people.
+    const fitted = new Voices({ fit: true, same: 0.85 })
+    expect(hear(fitted, 0.76)).toBe(2)
+    expect(fitted.merged('m')).toEqual([])
+  })
+
+  it('asks less of a short phrase than of a long one, which gives the model more to go on', () => {
+    // Someone `alike` to the first voice, and unlike the others tried here.
+    const near = (k: number, alike: number) => {
+      const v = new Float32Array(8)
+      v[0] = alike
+      v[k] = Math.sqrt(1 - alike * alike)
+      return v
+    }
+    const one = near(1, 1)
+    const heard = () => {
+      const v = new Voices({ fit: true })
+      // A voice 0.76 alike to itself: a phrase of ordinary length, six seconds, must be 0.86 alike.
+      for (let k = 0; k < 3; k++) v.place('m', one, 6, null, undefined, 0.76)
+      return v
+    }
+    // 0.83 alike: someone else over six seconds or twenty, the same voice over three.
+    expect(heard().place('m', near(2, 0.83), 6)).toBeNull()
+    expect(heard().place('m', near(2, 0.83), 20)).toBeNull()
+    expect(heard().place('m', near(2, 0.83), 3)).toBe(1)
+    // 0.875 alike: the same voice over six seconds, not over twenty.
+    expect(heard().place('m', near(2, 0.875), 6)).toBe(1)
+    expect(heard().place('m', near(2, 0.875), 20)).toBeNull()
+    // Only so far either way: the shortest phrases still have to be 0.79 alike, and the longest 0.89.
+    expect(heard().place('m', near(2, 0.78), 1.3)).toBeNull()
+    expect(heard().place('m', near(2, 0.895), 60)).toBe(1)
+    // Where nothing is fitted, a phrase's length changes nothing.
+    const plain = new Voices({ threshold: 0.86 })
+    plain.place('m', one, 6)
+    plain.place('m', one, 6)
+    expect(plain.place('m', near(2, 0.83), 3)).toBeNull()
+    expect(plain.place('m', near(3, 0.875), 20)).toBe(1)
+  })
+
+  it('moves with what an admin sets', () => {
+    const [a] = pair(0.8)
+    const v = new Voices({ fit: true })
+    for (let k = 0; k < 4; k++) v.place('m', a, 8, null, undefined, 0.76)
+    v.use({ threshold: 0.8, same: 0.9 })
+    close(v.barsOf('m')!.threshold, 0.9)
+    close(v.barsOf('m')!.same, 0.95)
+    // What an admin sees is what they set: the fitting is the conversation's.
+    expect(v.settings()).toEqual({ threshold: 0.8, same: 0.9, recall: 0.9 })
+  })
+
+  it('starts the next conversation from how the last one sounded, and says what the settings came to', () => {
+    const [a, b] = pair(0.8)
+    const v = new Voices({ fit: true })
+    expect(v.fitted()).toBeNull()
+    // A few measures aren't enough to go by for the next conversation.
+    for (let k = 0; k < 8; k++) v.place('one', a, 8, null, undefined, 0.808)
+    expect(v.fitted()).toBeNull()
+    v.place('one', a, 8, null, undefined, 0.808)
+    expect(v.fitted()).toEqual({ threshold: 0.89, same: 0.95 })
+    // The next conversation, before anything in it is long enough to measure.
+    v.place('two', a, 4)
+    close(v.barsOf('two')!.threshold, 0.888)
+    // And its own sound once it has shown it: here, two people at 0.8 are told apart either way.
+    for (let k = 0; k < 3; k++) v.place('two', a, 8, null, undefined, 0.76)
+    close(v.barsOf('two')!.threshold, 0.86)
+    expect(v.place('two', b, 8, null, undefined, 0.76)).toBeNull()
+    expect(v.barsOf('nowhere')).toBeNull()
+  })
+})
+
 describe('transcribing with voices', () => {
   const gate = new AiGate({ password: '', equal: (a, b) => a === b, visitor: () => '1.2.3.4', limit: 100 })
   const transcriber = (embed: Embedder['embed'], voices = new Voices()) => {
@@ -381,6 +558,29 @@ describe('transcribing with voices', () => {
     // A name that isn't one is no name: the phrase is still placed, and never pointed back at.
     expect(await say(2, 'not a name!')).toEqual({ text: 'hello' })
     expect(await say(2, '7')).toEqual({ text: 'hello', voice: 3 })
+  })
+
+  it('measures each phrase long enough against itself, and fits the conversation to it', async () => {
+    const voices = new Voices({ fit: true })
+    // A model for which a phrase's two ends are 0.76 alike (told apart here by their loudness).
+    const { t, sent } = transcriber((s) => (s.length === 48000 ? (s[0] > 0.2 ? Float32Array.from([1, 0, 0]) : Float32Array.from([0.76, Math.sqrt(1 - 0.76 * 0.76), 0])) : print(0, 0.05)), voices)
+    const phrase = (seconds: number) => {
+      const w = wav(seconds)
+      // Its second half quieter than its first.
+      for (let k = Math.floor((seconds * 16000) / 2); k < seconds * 16000; k++) w.writeInt16LE(3000, 44 + k * 2)
+      return w
+    }
+    await post(t, '/api/ai/transcribe?lang=en&voices=meeting9', phrase(3))
+    // Too short to have two ends: only the phrase itself goes to the model.
+    expect(sent).toEqual(['48000@16000'])
+    expect(voices.barsOf('me meeting9')!.threshold).toBeCloseTo(1 - 0.28 * 0.55, 3)
+    sent.length = 0
+    for (let k = 0; k < 3; k++) await post(t, '/api/ai/transcribe?lang=en&voices=meeting9', phrase(8))
+    // The phrase, then its first three seconds and its last.
+    expect(sent).toEqual(Array.from({ length: 3 }, () => ['128000@16000', '48000@16000', '48000@16000']).flat())
+    // (1 - 0.76) against the usual (1 - 0.52): the bars are half as far from 1.
+    expect(voices.barsOf('me meeting9')!.threshold).toBeCloseTo(0.86, 2)
+    expect(voices.barsOf('me meeting9')!.same).toBeCloseTo(0.935, 2)
   })
 
   it('says which voice, when the app asks', async () => {

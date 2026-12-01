@@ -90,11 +90,51 @@ export function readClock(s: string): number | null {
   return ((Number(m[1] ?? 0) * 60 + Number(m[2])) * 60 + Number(m[3])) * 1000
 }
 
-/** A name, or nothing when it says nobody's known. */
+/** A name, or nothing when it says nobody's known. What a model adds in brackets after it ("Sam (asked twice)") isn't part of it. */
 const person = (s: string | undefined): string | undefined => {
-  const t = (s ?? '').replace(/[[\]*_`]+/g, '').trim()
+  const t = (s ?? '')
+    .replace(/[[\]*_`]+/g, '')
+    .replace(/\s*\([^)]*\)?\s*$/, '')
+    .trim()
   return !t || /^(-|–|—|\?|none|nobody|n\/a|unknown|not sure( who)?|unclear)$/i.test(t) ? undefined : t.slice(0, 60)
 }
+
+/** Words a model writes where it has no name to give. */
+const NO_NAME = /\b(not|no|unknown|unclear|unsure|unconfirmed|confirmed|unidentified|nobody|someone|somebody|anyone|maybe|perhaps|possibly|probably|likely|guess|leave|leaving|same|sure|tbd|n\/a)\b/i
+
+/**
+ * Who a voice or a line really was, as the review gave it: a name and nothing else. A model that
+ * isn't sure says so in the name's place ("Not confirmed", "Sam? No, not sure. Leaving as is."),
+ * and that is no one's name: nothing is renamed to it.
+ */
+export const nameGiven = (s: string | undefined): string | undefined => {
+  const t = person(s)
+  if (!t || /[?!;:]/.test(t) || NO_NAME.test(t) || t.split(/\s+/).length > 4) return undefined
+  return t.replace(/[.,]+$/, '') || undefined
+}
+
+/**
+ * The voices the assistant worked out as the meeting went, from its words: lines of their own,
+ * "Who: Voice 2 = Sam". Only a name is taken for one: a line that ran on into the words after it
+ * ("Who: Voice 2 = SamNoted the venue shortlist") names nobody.
+ */
+export function voicesWorkedOut(words: string): { voice: string; name: string }[] {
+  const out: { voice: string; name: string }[] = []
+  for (const m of words.matchAll(/^\s*who\s*:\s*(.+?)\s*=\s*(.+?)\s*$/gim)) {
+    const name = nameGiven(m[2])
+    // (Two words run together and then more in small letters is a sentence, not "Ronald McDonald".)
+    if (name && !/\p{Ll}\p{Lu}\p{Ll}{2,}\S*\s+\p{Ll}/u.test(name)) out.push({ voice: m[1].trim(), name })
+  }
+  return out
+}
+
+/**
+ * The assistant's words so far with more of them added. What it says after changing the board
+ * starts a line of its own: said straight on, "Who: Voice 2 = Sam" and "Noted the venue" came out
+ * as one line, and the voice was named "SamNoted the venue".
+ */
+export const moreWords = (sofar: string, more: string, afterChange: boolean): string =>
+  afterChange && sofar.trim() && more && !/\n[ \t]*$/.test(sofar) && !/^[ \t]*\n/.test(more) ? `${sofar}\n${more}` : sofar + more
 
 const clean = (s: string) =>
   s
@@ -181,14 +221,16 @@ export function parseReview(text: string): Review {
       if (part === 'notes') notes.push(one)
       else out.ideas.push(one)
     } else {
-      const m = /^(.+?)\s*(?:=|→|->|is)\s*(.+)$/.exec(item)
+      const m = /^(.+?)\s*(?:=|→|->|\bis\b)\s*(.+)$/.exec(item)
       if (!m) continue
-      const to = person(m[2].replace(/\s*\(.*\)\s*$/, ''))
+      const to = nameGiven(m[2])
       const from = clean(m[1])
       if (!to || !from) continue
-      const at = readClock(from)
+      // A line, by its time: alone ("12:30"), or after whoever it was heard as ("Not sure who at 12:30").
+      const at = readClock(from) ?? readClock(/(?:^|\s)\[?((?:\d{1,2}:)?\d{1,3}:\d{2})\]?$/.exec(from)?.[1] ?? '')
       if (at !== null) out.lineWho.push({ at, who: to })
-      else if (from.toLowerCase() !== to.toLowerCase()) out.renames.push({ from: from.slice(0, 60), to })
+      // A voice is one person: named twice (a model sometimes names it again for one line of it), the first stands.
+      else if (from.toLowerCase() !== to.toLowerCase() && !out.renames.some((x) => x.from.toLowerCase() === from.toLowerCase())) out.renames.push({ from: from.slice(0, 60), to })
     }
   }
   out.ideas.sort((a, b) => a.at - b.at)
@@ -524,16 +566,24 @@ const unnamed = (who: string | undefined) => !who || unnamedVoice(who) || who.to
  * The transcript's speakers, corrected by the review: voices it worked out ("Voice 2" is Sam) and
  * single lines whose speaker it could tell from what was around them. Returns the lines and the
  * names that changed (to change on the board too).
+ *
+ * A name is only taken when it was heard: said by someone in the meeting ("thanks, Sam", "I'm
+ * Sam"), or someone's already. People in a meeting are called by name or say who they are, and a
+ * name that's nowhere in what was said is one a model made up (a smaller one named two voices of
+ * an hour's meeting "Eric" and "Rob", names nobody in it said).
  */
-export function correctSpeakers<L extends { at: number; who?: string }>(lines: readonly L[], r: Review): { lines: L[]; renames: { from: string; to: string }[] } {
+export function correctSpeakers<L extends { at: number; who?: string; text?: string }>(lines: readonly L[], r: Review): { lines: L[]; renames: { from: string; to: string }[] } {
   const said = new Set(lines.map((l) => l.who?.toLowerCase()).filter(Boolean))
-  const renames = r.renames.filter((x) => said.has(x.from.toLowerCase()) && x.from.toLowerCase() !== x.to.toLowerCase())
+  // Every word said, and every name already in use. (Where the lines come without their words, there's nothing to check against.)
+  const words = lines.some((l) => l.text) ? new Set(lines.flatMap((l) => `${l.text ?? ''} ${l.who ?? ''}`.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])) : null
+  const heard = (name: string) => !words || (name.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some((w) => w.length > 1 && words.has(w))
+  const renames = r.renames.filter((x) => said.has(x.from.toLowerCase()) && x.from.toLowerCase() !== x.to.toLowerCase() && heard(x.to))
   const to = new Map(renames.map((x) => [x.from.toLowerCase(), x.to]))
   const out = lines.map((l) => {
     const who = l.who && to.get(l.who.toLowerCase())
     let next = who ? { ...l, who } : l
     if (unnamed(next.who)) {
-      const fix = r.lineWho.find((x) => Math.abs(x.at - l.at) <= 1500)
+      const fix = r.lineWho.find((x) => Math.abs(x.at - l.at) <= 1500 && heard(x.who))
       if (fix) next = { ...next, who: fix.who }
     }
     return next

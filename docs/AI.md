@@ -351,7 +351,9 @@ the notes on the board as the meeting goes.
   decided and why, each side's position where people disagreed, what's still
   open and what it waits on, with anything overturned along the way only as
   part of what replaced it); and what the meeting came to. The notes taken
-  while the meeting went on are a working copy: these are the ones kept. Every view in the frame is made
+  while the meeting went on are a working copy: these are the ones kept.
+  They cover the whole meeting, its last third as carefully as its first,
+  under no more than eight subjects however long it ran. Every view in the frame is made
   from that one record, so they agree:
   - **Overview:** a note that opens with a **summary**, a few sentences
     making sense of the whole meeting for someone who wasn't there (what it
@@ -409,7 +411,10 @@ server's speech to text like a phrase heard through the microphone, voices and
 all, only as fast as the notes keep up. The sign shows how far through it is;
 Space pauses. When it's all been read, you're asked what to keep, as at the
 end of a meeting. It needs the server's speech to text, and the whole
-recording is read into memory, so a few hours at most.
+recording is read into memory, so a few hours at most. A phrase whose answer
+doesn't come is asked for again (twice more, a little longer apart each
+time), and the server tries a dropped connection to speech to text once more
+itself, so one hiccup doesn't end the reading of a long recording.
 
 **Carrying a meeting on.** A meeting that ended can go on, the next day or
 after a break: select its frame and press **Continue** (or Ctrl K → Continue
@@ -455,6 +460,14 @@ the speech, where they help most: one sentence with "Kubernetes" in it, cut
 given last, about half the time with it given first, and 2 times in 24 with
 no terms at all. Words shown while they're still being said get the terms
 too.
+
+Speech to text also writes the way what it's given is written. Now and then
+a stretch comes back as a run of words in small letters with no stops, and
+handed on as "what was said just before" it would be copied for the rest of
+the meeting (tried on one phrase: given such a run it answered in one, given
+nothing it wrote the phrase properly). So what was said before is left out
+of what the next phrase is given whenever it reads like that; the terms
+still go.
 
 **Hearing it once.** Given a noise, a breath, or what's left of a call in the
 microphone, speech to text doesn't say nothing: it says the last line again,
@@ -544,7 +557,11 @@ each person's ideas down as theirs.
   voice is (someone says "thanks, Sam" and Voice 2 answers, or someone
   introduces themselves), the assistant names that voice. At the end, the
   review reads the whole transcript and names voices and lines it can tell
-  from what's around them, everywhere in the meeting.
+  from what's around them, everywhere in the meeting. Only a name is taken
+  for one, and only one that was heard: said by someone in the meeting, or
+  someone's already. Where a model writes that it isn't sure in the name's
+  place ("Not confirmed", "Sam? No, leaving as is"), or gives a name nobody
+  said, nothing is renamed, and a voice it names twice keeps the first.
 - **A name it works out is remembered too**, so the next meeting starts out
   knowing who's who and there's nothing to work out again. It's kept as a
   name nobody has checked:
@@ -603,10 +620,40 @@ was heard as one person; if you set it low then, leave it unset now.)
 With accounts, admins can change this in the app instead: **Admin →
 Meetings** has a slider for each of how alike a phrase must be to be
 someone's, how alike two voices must grow to be put together as one person
-(default 0.85), and how alike a voice must be to someone remembered from an
+(default 0.87), and how alike a voice must be to someone remembered from an
 earlier meeting to be given their name (default 0.9). They apply from the
 next phrase, are kept across restarts, go in the activity log, and **Use the
 server's own** goes back to the environment's or built-in values.
+
+**Fitted to each meeting's sound.** Those numbers are for ordinary sound, a
+voice close to its own microphone. People heard through one microphone, one
+room or one call's mix all sound more alike to the model, because they share
+the sound they came through: in an hour's panel streamed as a single mix, six
+different people scored 0.60 to 0.87 against each other, most of them above
+the defaults, and nearly the whole hour was heard as one voice. What holds
+steady is the proportion: how unlike two people are, against how unlike one
+voice is from itself. So in each meeting the server measures the second (the
+first three seconds of a phrase against its last three, for phrases long
+enough to have both) and moves the first two settings by it. In that panel a
+voice was about 0.78 alike to itself, the settings came to 0.87 and 0.93,
+and the same recording came out as the host and three of the guests apart,
+with nothing of one person given to another. It needs nothing set:
+
+- A meeting starts strict, or where the last meeting ended up, and goes by
+  its own sound from its third long phrase. Strict first, because two people
+  heard as one can't be taken apart again, while one person heard as two is
+  put together when the voices grow alike (or by hand, below).
+- The sliders still do what they say: raising one makes that meeting's bar
+  higher too. Admin → Meetings shows what they came to in the last meeting.
+  If you raised them to get round the problem above, put them back to the
+  server's own.
+- `BRAINCRAFT_SPEAKER_FIT=off` turns the fitting off, and the settings are
+  then used as they are.
+
+What it can't do: someone who speaks once, however long, isn't a voice until
+they're heard again (their first phrase is then given to them); and talk over
+other sound (a video being played, music) sounds like someone else to the
+model, so it may come out as a voice of its own.
 
 ### Building things properly
 

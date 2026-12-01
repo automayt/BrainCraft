@@ -425,14 +425,18 @@ const voiceBook = embedder
       },
     })
   : null
-/** Who said what: how alike is alike starts from BRAINCRAFT_SPEAKER_THRESHOLD, and admins can change it (Admin → Meetings). */
+/**
+ * Who said what: how alike is alike starts from BRAINCRAFT_SPEAKER_THRESHOLD, admins can change it
+ * (Admin → Meetings), and it's fitted to each meeting's own sound unless BRAINCRAFT_SPEAKER_FIT is off.
+ */
 const voices = new Voices({
   threshold: Number(process.env.BRAINCRAFT_SPEAKER_THRESHOLD) || undefined,
+  fit: !/^(0|off|no|false)$/i.test(process.env.BRAINCRAFT_SPEAKER_FIT?.trim() ?? ''),
   book: voiceBook,
   // Voices the assistant works out are remembered too, unless only named ones are wanted.
   remember: /^named$/i.test(process.env.BRAINCRAFT_SPEAKER_REMEMBER?.trim() ?? '') ? 'named' : 'all',
 })
-accounts?.useVoices({ on: !!embedder && !!TRANSCRIBE_URL, defaults: voices.defaults(), use: (s) => voices.use(s) })
+accounts?.useVoices({ on: !!embedder && !!TRANSCRIBE_URL, defaults: voices.defaults(), use: (s) => voices.use(s), fitted: () => voices.fitted() })
 const transcriber = TRANSCRIBE_URL
   ? new Transcriber({
       ...(embedder ? { voices: { embedder, voices, book: voiceBook, who: (req) => accounts?.userOf(req)?.id ?? visitor(req) } } : {}),

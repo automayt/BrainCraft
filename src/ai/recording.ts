@@ -105,7 +105,25 @@ export interface FileEarOptions {
   ended?(): void
 }
 
-const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms))
+const sleep = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms))
+
+/**
+ * Asks, and asks again when that fails (twice more, a little longer apart each time): a
+ * recording is long, and one answer that didn't come shouldn't end the reading of it. Throws the
+ * last failure. `stopped`: nobody's waiting any more, so it isn't asked again.
+ */
+export async function askAgain<T>(ask: () => Promise<T>, o: { tries?: number; waitMs?: number; stopped?: () => boolean; sleep?: (ms: number) => Promise<void> } = {}): Promise<T> {
+  const tries = o.tries ?? 3
+  for (let k = 1; ; k++) {
+    try {
+      return await ask()
+    } catch (err) {
+      if (k >= tries || o.stopped?.()) throw err
+      await (o.sleep ?? sleep)((o.waitMs ?? 1500) * k)
+      if (o.stopped?.()) throw err
+    }
+  }
+}
 
 /** Hears a recording, phrase by phrase, as if it were being said now (each line with when it was said in it). */
 export async function fileEar(file: Blob, o: FileEarOptions, on: Hearing): Promise<Ear> {
@@ -121,12 +139,14 @@ export async function fileEar(file: Blob, o: FileEarOptions, on: Hearing): Promi
   const run = (async () => {
     // Two phrases are with the server at a time; they're heard in order.
     const ahead: Promise<Heard | null>[] = []
-    const ask = (s: Span) =>
-      o.transcribe(wav(samples!.subarray(s.start, s.end))).catch((err: Error) => {
+    const ask = (s: Span) => {
+      const sound = wav(samples!.subarray(s.start, s.end))
+      return askAgain(() => o.transcribe(sound), { stopped: () => stopped }).catch((err: Error) => {
         if (!stopped) on.error(err.message)
         stopped = true
         return null
       })
+    }
     let next = 0
     for (let k = 0; k < spans.length && !stopped; k++) {
       while (next < spans.length && next < k + 2) ahead.push(ask(spans[next++]))

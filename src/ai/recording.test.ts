@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { splitPhrases } from './recording'
+import { askAgain, splitPhrases } from './recording'
 
 const RATE = 16_000
 
@@ -63,5 +63,55 @@ describe('cutting a recording into phrases', () => {
 
   it('hears a quiet speaker on a quiet recording', () => {
     expect(splitPhrases(recording(10, [[2, 4], [6, 8]], 0.03))).toHaveLength(2)
+  })
+})
+
+describe('asking again when an answer doesn’t come', () => {
+  it('asks up to three times, waiting a little longer each time, and gives the answer when it comes', async () => {
+    const waits: number[] = []
+    const sleep = async (ms: number) => void waits.push(ms)
+    let asked = 0
+    const twiceDropped = async () => {
+      if (++asked < 3) throw new Error('fetch failed')
+      return 'heard'
+    }
+    expect(await askAgain(twiceDropped, { sleep })).toBe('heard')
+    expect(asked).toBe(3)
+    expect(waits).toEqual([1500, 3000])
+    // One that comes the first time is asked once, with no waiting.
+    waits.length = 0
+    expect(await askAgain(async () => 'at once', { sleep })).toBe('at once')
+    expect(waits).toEqual([])
+  })
+
+  it('gives up after the third, with the last thing that went wrong', async () => {
+    let asked = 0
+    await expect(
+      askAgain(
+        async () => {
+          throw new Error(`failed ${++asked}`)
+        },
+        { sleep: async () => {} },
+      ),
+    ).rejects.toThrow('failed 3')
+    expect(asked).toBe(3)
+  })
+
+  it('doesn’t ask again once nobody is waiting', async () => {
+    let asked = 0
+    let stopped = false
+    const fail = async () => {
+      asked++
+      throw new Error('fetch failed')
+    }
+    // Stopped while it waited to ask again.
+    await expect(askAgain(fail, { sleep: async () => void (stopped = true), stopped: () => stopped })).rejects.toThrow('fetch failed')
+    expect(asked).toBe(1)
+    // Stopped already: nothing is waited for either.
+    asked = 0
+    const waits: number[] = []
+    await expect(askAgain(fail, { sleep: async (ms) => void waits.push(ms), stopped: () => true })).rejects.toThrow('fetch failed')
+    expect(asked).toBe(1)
+    expect(waits).toEqual([])
   })
 })

@@ -8,6 +8,8 @@ import {
   handEdited,
   mapNotes,
   mapTree,
+  moreWords,
+  nameGiven,
   outcomeRows,
   overviewText,
   parseReview,
@@ -17,6 +19,7 @@ import {
   speakerTimeline,
   swapName,
   unfinished,
+  voicesWorkedOut,
 } from './meetingReview'
 import type { Item } from './types'
 
@@ -243,15 +246,141 @@ describe('who spoke, corrected', () => {
     const r = parseReview(REVIEW)
     const out = correctSpeakers(
       [
-        { at: 1000, who: 'Voice 2', text: 'a' },
+        { at: 1000, who: 'Voice 2', text: 'Sam here, shall we start?' },
         { at: 750_500, who: 'Not sure who', text: 'b' },
-        { at: 750_000, who: 'Jo', text: 'c' },
+        { at: 750_000, who: 'Jo', text: 'Over to you, Brian.' },
         { at: 800_000, text: 'd' },
       ],
       r,
     )
     expect(out.lines.map((l) => l.who)).toEqual(['Sam', 'Brian', 'Jo', undefined])
     expect(out.renames).toEqual([{ from: 'Voice 2', to: 'Sam' }])
+  })
+
+  it('takes only a name that was heard in the meeting, or is someone’s already', () => {
+    const lines = [
+      { at: 1000, who: 'Voice 1', text: 'Welcome back. We’ve got Priya and Jo with us today.' },
+      { at: 20_000, who: 'Voice 2', text: 'Thanks. It’s Priya, I look after the community.' },
+      { at: 40_000, who: 'Voice 3', text: 'How well does it hold a camera move?' },
+      { at: 60_000, who: 'Voice 4', text: 'I only tried it once.' },
+      { at: 80_000, text: 'It did fine.' },
+      { at: 100_000, who: 'Sam', text: 'Good.' },
+    ]
+    // As a smaller model reviewed an hour's meeting: two names it was told, one already in use, and two it made up.
+    const r = parseReview(['Speakers:', '- Voice 2 = Priya Shah', '- Voice 3 = Eric', '- Voice 4 = jo', '- Voice 1 = Sam', '- 1:20 = Rob'].join('\n'))
+    const out = correctSpeakers(lines, r)
+    expect(out.lines.map((l) => l.who)).toEqual(['Sam', 'Priya Shah', 'Voice 3', 'jo', undefined, 'Sam'])
+    expect(out.renames.map((x) => x.to)).toEqual(['Priya Shah', 'jo', 'Sam'])
+    // Lines kept without their words (an older record) have nothing to check a name against: as before.
+    const bare = correctSpeakers(
+      lines.map(({ at, who }) => ({ at, ...(who ? { who } : {}) })),
+      r,
+    )
+    expect(bare.lines.map((l) => l.who)).toEqual(['Sam', 'Priya Shah', 'Eric', 'jo', 'Rob', 'Sam'])
+  })
+
+  it('renames a voice only to a name: what a model writes when it isn’t sure is no one’s name', () => {
+    // As a smaller model wrote them, an hour's meeting reviewed.
+    const r = parseReview(
+      [
+        'Speakers:',
+        '- Voice 2 = Jo',
+        '- Voice 3 = Not confirmed',
+        '- Voice 4 = Not confirmed',
+        '- Voice 5 = Priya? No, not sure. Leaving as is.',
+        '- Voice 6 = probably Brian',
+        '- Voice 7 = unknown speaker',
+        '- Voice 8 = Brian K. (the producer)',
+        '- Voice 9 = the same person as Voice 2, who said so twice over',
+        '- Chris = Christopher',
+        '- Voice 10 is Dr. Mona Okafor',
+        'Outcomes:',
+        '- Question: How much does a seed change the result? | Sam (asked about the last two runs)',
+        'Ideas:',
+        '- 0:30 | Jo (answering) | Models | 2 | One model at a time is enough to keep up with',
+      ].join('\n'),
+    )
+    expect(r.renames).toEqual([
+      { from: 'Voice 2', to: 'Jo' },
+      { from: 'Voice 8', to: 'Brian K' },
+      { from: 'Chris', to: 'Christopher' },
+      { from: 'Voice 10', to: 'Dr. Mona Okafor' },
+    ])
+    // And two voices nobody could name aren't made one person by being called the same nothing.
+    const out = correctSpeakers(
+      [
+        { at: 1000, who: 'Voice 3', text: 'a' },
+        { at: 2000, who: 'Voice 4', text: 'b' },
+        { at: 3000, who: 'Voice 5', text: 'c' },
+      ],
+      r,
+    )
+    expect(out.lines.map((l) => l.who)).toEqual(['Voice 3', 'Voice 4', 'Voice 5'])
+    // Whose an outcome or an idea is: the name, without what was added after it.
+    expect(r.outcomes[0].who).toBe('Sam')
+    expect(r.ideas[0].who).toBe('Jo')
+    for (const [said, name] of [['Sam', 'Sam'], ['**Sam**', 'Sam'], ['Sam.', 'Sam'], ['Mary Jo Smith-Lee', 'Mary Jo Smith-Lee'], ['Voice 2', 'Voice 2']] as const) expect(nameGiven(said)).toBe(name)
+    for (const said of ['', '?', 'Sam?', 'Not sure who', 'not confirmed', 'Unknown', 'Maybe Sam', 'Sam or Brian; unclear', 'No one', 'Sam, who also took the second half of the meeting on'])
+      expect(nameGiven(said)).toBeUndefined()
+  })
+
+  it('takes a voice worked out during the meeting only when it’s given a name', () => {
+    expect(voicesWorkedOut('Noted the venue shortlist.\nWho: Voice 2 = Sam\nwho: The call = Priya Shah')).toEqual([
+      { voice: 'Voice 2', name: 'Sam' },
+      { voice: 'The call', name: 'Priya Shah' },
+    ])
+    // As a model wrote it once, its next words run on from the name: that names nobody.
+    expect(voicesWorkedOut('Who: Voice 12 = JoNoted Jo’s local shot tests')).toEqual([])
+    expect(voicesWorkedOut('Who: Voice 3 = SamAdded the dates')).toEqual([])
+    expect(voicesWorkedOut('Who: Voice 3 = not sure yet\nWho: Voice 4 = Brian?\nWho is next = to speak about all of the things we had left')).toEqual([])
+    // Names with more than one capital of their own are still names.
+    expect(voicesWorkedOut('Who: Voice 5 = JP\nWho: Voice 6 = Mary Jo O’Neil\nWho: Voice 7 = Ronald McDonald\nWho: Voice 8 = DeShawn').map((w) => w.name)).toEqual(['JP', 'Mary Jo O’Neil', 'Ronald McDonald', 'DeShawn'])
+    expect(voicesWorkedOut('Nothing to say about who.')).toEqual([])
+  })
+
+  it('starts what the assistant says after changing the board on a line of its own', () => {
+    // As its words come, they run on.
+    expect(moreWords('Noted the ven', 'ue shortlist.', false)).toBe('Noted the venue shortlist.')
+    // After a change to the board, a new line: so a voice named just before it is still a line of its own.
+    const said = moreWords('Who: Voice 2 = Sam', 'Noted the venue shortlist.', true)
+    expect(said).toBe('Who: Voice 2 = Sam\nNoted the venue shortlist.')
+    expect(voicesWorkedOut(said)).toEqual([{ voice: 'Voice 2', name: 'Sam' }])
+    // Not a second one where there's a line break already, nor before anything was said.
+    expect(moreWords('Mapped it.\n', 'Next question?', true)).toBe('Mapped it.\nNext question?')
+    expect(moreWords('Mapped it.', '\nNext question?', true)).toBe('Mapped it.\nNext question?')
+    expect(moreWords('', 'Mapped it.', true)).toBe('Mapped it.')
+    expect(moreWords('Mapped it.', '', true)).toBe('Mapped it.')
+  })
+
+  it('keeps the first name a voice is given, when a model names it twice', () => {
+    const r = parseReview(['Speakers:', '- Voice 1 = Sam', '- Voice 5 = Jo', '- Voice 9 = Jo', '- Voice 1 = Lee', '- voice 1 = Sam'].join('\n'))
+    // (Two voices that are one person are still both named.)
+    expect(r.renames).toEqual([
+      { from: 'Voice 1', to: 'Sam' },
+      { from: 'Voice 5', to: 'Jo' },
+      { from: 'Voice 9', to: 'Jo' },
+    ])
+  })
+
+  it('takes a line said by its time, whoever it was heard as', () => {
+    const r = parseReview(['Speakers:', '- Not sure who at 1:19 = Lee', '- 1:58 = Sam', '- Voice 1 at 1:05:02 = Priya', '- [2:10] = Brian', '- Voice 2 = Jo'].join('\n'))
+    expect(r.lineWho).toEqual([
+      { at: 79_000, who: 'Lee' },
+      { at: 118_000, who: 'Sam' },
+      { at: 3_902_000, who: 'Priya' },
+      { at: 130_000, who: 'Brian' },
+    ])
+    expect(r.renames).toEqual([{ from: 'Voice 2', to: 'Jo' }])
+    const out = correctSpeakers(
+      [
+        { at: 79_400, text: 'Hello, I’m Lee. Jo, you next?' },
+        { at: 118_000, who: 'Voice 1', text: 'Right on, as Sam always says' },
+        { at: 300_000, who: 'Voice 2', text: 'I pick one' },
+      ],
+      r,
+    )
+    // (A line heard as a numbered voice is corrected too: the voice was only the server's best guess.)
+    expect(out.lines.map((l) => l.who)).toEqual(['Lee', 'Sam', 'Jo'])
   })
 
   it('changes a name as a whole word, everywhere it shows on an object', () => {

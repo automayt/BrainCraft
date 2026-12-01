@@ -44,7 +44,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { type Words, doubtful, isStock, saidBefore, settled, withoutLoops } from '../src/ai/heardOnce'
 import type { AiGate } from './aiProxy'
-import { type Embedder, type VoiceBook, type Voices, cleanName, wavSamples } from './speakers'
+import { type Embedder, type VoiceBook, type Voices, cleanName, selfAlike, wavSamples } from './speakers'
 
 export interface TranscribeOptions {
   baseUrl: string
@@ -54,6 +54,8 @@ export interface TranscribeOptions {
   /** The biggest recording taken (bytes). */
   maxBytes?: number
   timeoutMs?: number
+  /** How long before a dropped connection is tried once more (ms). */
+  retryMs?: number
   fetch?: typeof fetch
   /** Who said what: the speaker-recognition model, the voices heard, and whose conversation it is. */
   voices?: { embedder: Embedder; voices: Voices; who: (req: IncomingMessage) => string; book?: VoiceBook | null }
@@ -97,6 +99,21 @@ export function contextOf(header: string | string[] | undefined, max = 800, star
   } catch {
     return ''
   }
+}
+
+/**
+ * What was said before, to give speech to text; nothing when it came out as a run of words with
+ * no stops or commas. Speech to text writes the way its prompt is written, so one stretch that
+ * came out that way ("hello everybody good to see y'all um it's me again") would be handed back
+ * and copied for the rest of the meeting: tried on a phrase, that prompt gave it back all in small
+ * letters without a stop, and no prompt gave it written properly.
+ */
+export function wellWritten(before: string): string {
+  const words = before.split(/\s+/).filter(Boolean).length
+  // (A language written without spaces has few "words": left as it is.)
+  if (words < 12) return before
+  const marks = (before.match(/[.!?…,;:。！？，、]/g) ?? []).length
+  return marks * 15 < words ? '' : before
 }
 
 /** The prompt speech to text takes in is short: the terms and what was said share this many characters. */
@@ -155,7 +172,7 @@ export class Transcriber {
   private o:Required<Omit<TranscribeOptions, 'apiKey' | 'voices'>> & Pick<TranscribeOptions, 'apiKey' | 'voices'>
 
   constructor(o: TranscribeOptions) {
-    this.o = { maxBytes: 15 * 1024 * 1024, timeoutMs: 60_000, fetch: globalThis.fetch.bind(globalThis), ...o, baseUrl: o.baseUrl.replace(/\/+$/, '') }
+    this.o = { maxBytes: 15 * 1024 * 1024, timeoutMs: 60_000, retryMs: 400, fetch: globalThis.fetch.bind(globalThis), ...o, baseUrl: o.baseUrl.replace(/\/+$/, '') }
   }
 
   async handle(req: IncomingMessage, res: ServerResponse, url: URL) {
@@ -178,7 +195,7 @@ export class Transcriber {
     // The words in use (names, terms on the board) and what was said just before: each phrase is
     // heard on its own, and without these, names and terms come out garbled.
     const terms = contextOf(req.headers['x-transcribe-terms'], TERMS_MAX, true)
-    const before = contextOf(req.headers['x-transcribe-context'], PROMPT_MAX - terms.length)
+    const before = wellWritten(contextOf(req.headers['x-transcribe-context'], PROMPT_MAX - terms.length))
     // What was said first, then the terms, nearest the speech: tried on one sentence cut 36 ways,
     // a term was spelled right 29 times this way round, about half the time the other way, and
     // hardly ever with no terms at all.
@@ -205,7 +222,13 @@ export class Transcriber {
     // While the words are worked out elsewhere: whose voice it is.
     const heard = this.voiceOf(req, url, audio)
     try {
-      r = await asked
+      // A connection that dropped (not one that took too long) is tried once more: 52 minutes into
+      // an hour's recording, one "fetch failed" ended the reading of it.
+      r = await asked.catch(async (err: Error) => {
+        if (err.name === 'TimeoutError' || err.name === 'AbortError') throw err
+        await new Promise((ok) => setTimeout(ok, this.o.retryMs))
+        return ask(this.detailed ? 'verbose_json' : 'json')
+      })
       if (!r.ok && this.detailed && (r.status === 400 || r.status === 422)) {
         this.detailed = false
         r = await ask('json')
@@ -302,7 +325,8 @@ export class Transcriber {
     const phrase = /^[\w-]{1,24}$/.test(url.searchParams.get('phrase') ?? '') ? url.searchParams.get('phrase')! : undefined
     try {
       const print = v.embedder.embed(sound.samples, sound.rate)
-      const voice = print ? v.voices.place(conversation, print, sound.samples.length / sound.rate, people, phrase) : null
+      // How alike the phrase is to itself, when it's long enough: what how alike is alike is fitted to.
+      const voice = print ? v.voices.place(conversation, print, sound.samples.length / sound.rate, people, phrase, selfAlike(v.embedder, sound.samples, sound.rate)) : null
       return { voice, name: voice ? v.voices.nameOf(conversation, voice) : null, merged: v.voices.merged(conversation), placed: v.voices.placed(conversation) }
     } catch {
       return null

@@ -1,7 +1,22 @@
 import { createServer, type Server } from 'node:http'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { AiGate } from './aiProxy'
-import { Transcriber, contextOf, readTranscript } from './transcribe'
+import { Transcriber, contextOf, readTranscript, wellWritten } from './transcribe'
+
+describe('what was said before, for speech to text to go by', () => {
+  it('is left out when it came out as a run of words with no stops', () => {
+    const run = 'hello everybody good to see y all um it is me again priya i look after community here and i am stoked to jam with some models today'
+    expect(wellWritten(run)).toBe('')
+    // One stop in a long run is still a run.
+    expect(wellWritten(`${run} with you. i will pass it to lee`)).toBe('')
+    const written = 'Hello, everybody. Good to see you all. It’s me again, Priya. I look after community here, and I am glad to be back.'
+    expect(wellWritten(written)).toBe(written)
+    // Too short to tell, and languages written without spaces: as they are.
+    expect(wellWritten('yeah for sure')).toBe('yeah for sure')
+    expect(wellWritten('会議は来週の火曜日に行われます場所は東京です参加者は五人です予算についても話します')).toBe('会議は来週の火曜日に行われます場所は東京です参加者は五人です予算についても話します')
+    expect(wellWritten('')).toBe('')
+  })
+})
 
 describe('speech to text for talking to the assistant', () => {
   const asked: { url: string; auth?: string; model?: string; language?: string; file?: { type: string; name: string; size: number } }[] = []
@@ -87,6 +102,12 @@ describe('speech to text for talking to the assistant', () => {
     expect(await (await say()).json()).toEqual({ text: 'Book the venue.' })
     expect(formats).toEqual(['verbose_json'])
     expect(prompts).toEqual(['Sam, Kubernetes. We were saying'])
+    // What came before as a run of words without a stop isn't handed on to be copied.
+    const RUN = 'here today we got sam we got priya we got lee we got brian a lot of these people are new so i am going to go around the room'
+    await fetch(url, { method: 'POST', body: new Uint8Array(400).fill(1), headers: { 'content-type': 'audio/wav', 'x-transcribe-context': encodeURIComponent(RUN), 'x-transcribe-terms': encodeURIComponent('Sam, Priya') } })
+    expect(prompts.at(-1)).toBe('Sam, Priya.')
+    formats.length = 1
+    prompts.length = 1
     detailed = false
     expect(await (await say()).json()).toEqual({ text: 'Book Kubernetes venue' })
     // Asked once more in detail, then plainly from then on.
@@ -94,6 +115,51 @@ describe('speech to text for talking to the assistant', () => {
     await say()
     expect(formats.at(-1)).toBe('json')
     s2.close()
+  })
+
+  it('tries once more when the connection to speech to text drops, but not when it takes too long', async () => {
+    /** What happens each time it's asked, in turn (the last one from then on). */
+    let goes: (() => Response | Error)[] = []
+    let asked = 0
+    const t4 = new Transcriber({
+      baseUrl: 'http://stt.local/v1',
+      model: 'w',
+      gate: new AiGate({ equal: (a, b) => a === b }),
+      retryMs: 1,
+      fetch: (async () => {
+        const go = goes[Math.min(asked++, goes.length - 1)]()
+        if (go instanceof Error) throw go
+        return go
+      }) as typeof fetch,
+    })
+    const s4 = createServer((req, res) => void t4.handle(req, res, new URL(req.url ?? '/', 'http://x')))
+    await new Promise<void>((ok) => s4.listen(0, '127.0.0.1', ok))
+    const a = s4.address()
+    const url = `http://127.0.0.1:${typeof a === 'object' && a ? a.port : 0}/api/ai/transcribe`
+    const say = async (...next: (() => Response | Error)[]) => {
+      goes = next
+      asked = 0
+      const r = await fetch(url, { method: 'POST', body: new Uint8Array(400).fill(1), headers: { 'content-type': 'audio/wav' } })
+      return { status: r.status, body: (await r.json()) as { text?: string; error?: string } }
+    }
+    const dropped = () => new TypeError('fetch failed')
+    const heard = () => Response.json({ text: 'Book the venue.' })
+    // Dropped once: asked again, and the phrase is heard.
+    expect(await say(dropped, heard)).toEqual({ status: 200, body: { text: 'Book the venue.' } })
+    expect(asked).toBe(2)
+    // Dropped twice: that's said, and it isn't asked a third time.
+    const twice = await say(dropped, dropped, heard)
+    expect(twice.status).toBe(502)
+    expect(twice.body.error).toMatch(/Couldn’t reach the transcription server \(fetch failed\)/)
+    expect(asked).toBe(2)
+    // Taking too long isn't a dropped connection: asking again would take as long.
+    const slow = await say(() => Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }), heard)
+    expect(slow.status).toBe(502)
+    expect(asked).toBe(1)
+    // An answer that's an error is an answer: not asked again.
+    expect((await say(() => new Response('model not loaded', { status: 503 }), heard)).status).toBe(502)
+    expect(asked).toBe(1)
+    s4.close()
   })
 
   it('hears a phrase again, without what came before, when it only says that again', async () => {
@@ -200,11 +266,11 @@ describe('speech to text for talking to the assistant', () => {
 
     // The prompt stays short: the terms first, then as much of what was said as fits.
     hears = () => ({ text: 'fine' })
-    await say({ 'x-transcribe-terms': encodeURIComponent(`${'A'.repeat(300)}${'B'.repeat(100)}`), 'x-transcribe-context': encodeURIComponent(`${'old '.repeat(300)}the last words`) })
+    await say({ 'x-transcribe-terms': encodeURIComponent(`${'A'.repeat(300)}${'B'.repeat(100)}`), 'x-transcribe-context': encodeURIComponent(`${'So old, old. '.repeat(100)}the last words`) })
     expect(prompts[0].length).toBeLessThanOrEqual(803)
     expect(prompts[0].endsWith(`the last words. ${'A'.repeat(300)}.`)).toBe(true)
     // The latest of what was said, and the first of the terms.
-    expect(prompts[0]).toContain('old old')
+    expect(prompts[0]).toContain('old, old')
     expect(prompts[0]).not.toContain('B')
     // Terms alone, and what was said alone, as they are.
     await say({ 'x-transcribe-terms': encodeURIComponent(TERMS) })

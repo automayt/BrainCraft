@@ -32,6 +32,8 @@ export interface VoicesHook {
   defaults: VoiceSettings
   /** Takes an admin's settings, from the next phrase on. */
   use: (s: Partial<VoiceSettings>) => void
+  /** What the settings came to, fitted to the last meeting's sound (null: none yet, or they aren't fitted). */
+  fitted?: () => { threshold: number; same: number } | null
 }
 
 /** What each voice setting is called in the activity log. */
@@ -631,7 +633,7 @@ export class Accounts {
       const voices = () => {
         const v = this.voices
         if (!v) return null
-        return { on: v.on, defaults: v.defaults, ...v.defaults, ...s.settings.voices, min: VOICE_MIN, max: VOICE_MAX }
+        return { on: v.on, defaults: v.defaults, ...v.defaults, ...s.settings.voices, min: VOICE_MIN, max: VOICE_MAX, fitted: v.fitted?.() ?? null }
       }
       const shown = () => ({ appName: s.settings.appName ?? '', defaultName: this.o.appName ?? DEFAULT_APP_NAME, notice: s.settings.notice ?? '', voices: voices() })
       if (m === 'GET') return json(res, 200, shown())

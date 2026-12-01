@@ -71,13 +71,55 @@ export function wavSamples(buf: Buffer): { samples: Float32Array; rate: number }
   return null
 }
 
+/** The length (seconds) of each end of a phrase compared to see how alike a voice is to itself. */
+const SELF_SECONDS = 3
+
+/**
+ * How alike a phrase is to itself: its first three seconds against its last three. Null when
+ * it's too short to say. One person nearly always says the whole of a phrase, so over a
+ * conversation this shows how alike one voice is to itself in that conversation's sound (see
+ * `Voices`, which fits how alike is alike to it).
+ */
+export function selfAlike(embedder: Embedder, samples: Float32Array, rate: number): number | null {
+  const piece = Math.round(SELF_SECONDS * rate)
+  if (samples.length < piece * 2 + rate / 2) return null
+  const a = embedder.embed(samples.subarray(0, piece), rate)
+  const b = embedder.embed(samples.subarray(samples.length - piece), rate)
+  return a && b && a.length === b.length ? cosine(a, b) : null
+}
+
 /*
  * How alike is alike: a speaker model's voiceprints all lean the same way, so two different people
  * are far from unlike. Measured with the model docs/AI.md suggests, on recordings of 26 people,
  * as they were and through a call's sound: one phrase against another is about 0.5 for different
  * people and 0.78 for the same person; a voice of a few phrases against another is about 0.6 for
- * different people (never above 0.9) and 0.95 for the same person. The defaults below sit between.
+ * different people (never above 0.9) and 0.95 for the same person. The defaults below sit between
+ * (nearer the same person for two voices: put together wrongly, they can't be taken apart).
+ *
+ * How far they lean depends on the sound. Everyone heard through one microphone, one room or one
+ * call's sound shares that too, and is more alike for it: in an hour's panel streamed as one
+ * mix, six different people were 0.60 to 0.87 alike, most of them above the defaults, and nearly
+ * all of it was heard as one voice. What stays put is the proportion: how unlike different people
+ * are, against how unlike one voice is from itself. So the settings are for sound in which a voice's
+ * own first and last three seconds of a phrase are SELF_USUAL alike, and each conversation's are
+ * fitted to how alike its own are (`fit`): where voices are all more alike, they have to be more
+ * alike to be one.
  */
+
+/** How alike a phrase's two ends are in the sound the settings are for. */
+const SELF_USUAL = 0.52
+/** Phrases' ends looked at before a conversation is fitted to its own, and how many it goes by. */
+const SELF_LEAST = 3
+const SELVES = 120
+/** How far the fit goes either way: a conversation's bars are never slacker or stricter than this allows. */
+const FIT_MIN = 0.3
+const FIT_MAX = 1.2
+/** Before a conversation's own sound is known (and none before it was): strict, since two people heard as one can't be taken apart again, and one heard as two can be put together. */
+const FIT_FIRST = 0.55
+/** The length of phrase (seconds) the bars are for, and how far a shorter or longer one moves a phrase's. */
+const LENGTH_USUAL = 6
+const LENGTH_LEAST = 0.8
+const LENGTH_MOST = 1.5
 
 /** What an admin can change in the app (Admin → Meetings): how alike is alike. */
 export interface VoiceSettings {
@@ -108,6 +150,12 @@ export function cleanVoiceSettings(x: unknown): Partial<VoiceSettings> {
 export interface VoicesOptions {
   /** How alike a phrase must be to a voice to be that voice (cosine similarity, 0–1). */
   threshold?: number
+  /**
+   * Fit how alike is alike to each conversation's own sound (see `selfAlike`): `threshold` and
+   * `same` are then for ordinary sound, and are moved for a conversation whose voices are all
+   * more alike than that, or less.
+   */
+  fit?: boolean
   /** How alike two voices must become to be taken for one person, and put together. */
   same?: number
   /** Voices one conversation can have; past that, a phrase goes to its nearest. */
@@ -166,6 +214,8 @@ interface Talk {
   merged: [number, number][]
   /** Earlier phrases whose voice has become known since the app last asked: [the phrase, its voice]. */
   placed: [string, number][]
+  /** How alike its phrases have been to themselves, the latest of them (see `selfAlike`). */
+  selves: number[]
 }
 
 /** Maybes kept per conversation, and how long one waits to be heard again. */
@@ -208,8 +258,11 @@ export class Voices {
   /** The settings it started with (its defaults, or the server's environment), to go back to. */
   private base: VoiceSettings
 
+  /** How the last conversation with enough to go by was fitted: where the next one starts. */
+  private lastFit: number | null = null
+
   constructor(o: VoicesOptions = {}) {
-    this.o = { threshold: 0.72, same: 0.85, most: 12, shortest: 1.2, heardTimes: 2, conversations: 500, forgetMs: 8 * 60 * 60_000, now: Date.now, book: null, recall: 0.9, remember: 'all', ...given(o) }
+    this.o = { threshold: 0.72, same: 0.87, fit: false, most: 12, shortest: 1.2, heardTimes: 2, conversations: 500, forgetMs: 8 * 60 * 60_000, now: Date.now, book: null, recall: 0.9, remember: 'all', ...given(o) }
     this.base = this.settings()
   }
 
@@ -226,6 +279,50 @@ export class Voices {
   /** An admin's settings, from the next phrase on; any left out are as it started. */
   use(s: Partial<VoiceSettings>) {
     this.o = { ...this.o, ...this.base, ...cleanVoiceSettings(s) }
+  }
+
+  /**
+   * How much nearer to "the same" a conversation's bars are than the settings: under 1 where its
+   * voices are all more alike than usual (so they must be more alike to be one), over 1 where less.
+   */
+  private fit(talk: Talk): number {
+    if (!this.o.fit) return 1
+    if (talk.selves.length < SELF_LEAST) return this.lastFit ?? FIT_FIRST
+    const sorted = [...talk.selves].sort((a, b) => a - b)
+    const middle = sorted[sorted.length >> 1]
+    const fit = Math.min(FIT_MAX, Math.max(FIT_MIN, (1 - middle) / (1 - SELF_USUAL)))
+    if (talk.selves.length >= SELF_LEAST * 3) this.lastFit = fit
+    return fit
+  }
+
+  /** How alike is alike in a conversation: the settings, fitted to its sound. */
+  barsOf(conversation: string): { threshold: number; same: number } | null {
+    const talk = this.talks.get(conversation)
+    return talk ? this.bars(talk) : null
+  }
+
+  /** What the settings came to in the last conversation with enough to go by; null when there's been none, or nothing is fitted. */
+  fitted(): { threshold: number; same: number } | null {
+    if (!this.o.fit || this.lastFit === null) return null
+    const round = (x: number) => Math.round(x * 100) / 100
+    return { threshold: round(1 - (1 - this.o.threshold) * this.lastFit), same: round(1 - (1 - this.o.same) * this.lastFit) }
+  }
+
+  private bars(talk: Talk, seconds?: number): { threshold: number; same: number } {
+    const fit = this.fit(talk)
+    return { threshold: 1 - (1 - this.o.threshold) * fit * this.length(seconds), same: 1 - (1 - this.o.same) * fit }
+  }
+
+  /**
+   * How much further from alike a phrase of this length may be than one of ordinary length
+   * (LENGTH_USUAL seconds): a short phrase gives the model less to go on, so the same voice comes
+   * out less alike, and a long one more (by about the square root of how much shorter or longer:
+   * what's left of a voice in its print grows with how long it was heard). In the hour's panel
+   * this halved the phrases left as nobody's, with still nothing of one person given to another.
+   */
+  private length(seconds?: number): number {
+    if (!this.o.fit || !seconds) return 1
+    return Math.min(LENGTH_MOST, Math.max(LENGTH_LEAST, Math.sqrt(LENGTH_USUAL / seconds)))
   }
 
   /** Who a voice in a conversation is, when it's been named or recognised. */
@@ -355,17 +452,23 @@ export class Voices {
    * Which voice said a phrase (1, 2…), or null when it can't be known yet. `people`: how many
    * are in the conversation, when the app knows. `phrase`: the app's name for this phrase, so that
    * if its voice only becomes known later (someone new, once they're heard again), the app can be
-   * told which phrase that was (see `placed`).
+   * told which phrase that was (see `placed`). `self`: how alike the phrase is to itself, when
+   * it's long enough to say (see `selfAlike`).
    */
-  place(conversation: string, print: Float32Array, seconds: number, people?: number | null, phrase?: string): number | null {
+  place(conversation: string, print: Float32Array, seconds: number, people?: number | null, phrase?: string, self?: number | null): number | null {
     const now = this.o.now()
     this.forget(now)
     let talk = this.talks.get(conversation)
     if (!talk) {
-      talk = { at: now, voices: [], next: 1, people: null, merged: [], placed: [] }
+      talk = { at: now, voices: [], next: 1, people: null, merged: [], placed: [], selves: [] }
       this.talks.set(conversation, talk)
     }
     talk.at = now
+    if (typeof self === 'number' && Number.isFinite(self)) {
+      talk.selves.push(self)
+      if (talk.selves.length > SELVES) talk.selves.shift()
+    }
+    const bars = this.bars(talk, seconds)
     if (people !== undefined) talk.people = people && people > 0 ? Math.min(people, this.o.most) : null
     // Maybes not heard again for a while were someone passing, or a noise.
     talk.voices = talk.voices.filter((v) => v.n || now - v.at < MAYBE_MS)
@@ -391,13 +494,13 @@ export class Voices {
       const { best, score } = nearest(known)
       if (!best) return null
       // Only a phrase that sounds like them shapes what they sound like.
-      return score >= this.o.threshold ? this.join(talk, best, p, now, phrase) : this.person(talk, best).n
+      return score >= bars.threshold ? this.join(talk, best, p, now, phrase, bars.same) : this.person(talk, best).n
     }
     // Whichever voice, or maybe, it's most like takes it, when it's like enough. (Once, a voice
     // already known came first: someone new who sounded a little like them went to them, and
     // the voice grew to sound like everyone.)
     const { best, score } = nearest(fits)
-    if (best && score >= this.o.threshold) return this.join(talk, best, p, now, phrase)
+    if (best && score >= bars.threshold) return this.join(talk, best, p, now, phrase, bars.same)
     // Too short to be sure it's someone new: the nearest voice already known, left as it was.
     if (seconds < this.o.shortest) {
       const near = nearest(known).best
@@ -431,7 +534,7 @@ export class Voices {
     return out
   }
 
-  private join(talk: Talk, v: Voice, p: Float32Array, now: number, phrase?: string): number | null {
+  private join(talk: Talk, v: Voice, p: Float32Array, now: number, phrase: string | undefined, same: number): number | null {
     for (let i = 0; i < p.length; i++) v.sum[i] += p[i]
     v.heard++
     v.at = now
@@ -456,7 +559,7 @@ export class Voices {
     let into = v
     for (const w of [...talk.voices]) {
       // (One that's another voice by hand stays as it is: it's that person already, in another of their sounds.)
-      if (w === into || !w.n || w.as || into.as || !talk.voices.includes(w) || w.sum.length !== into.sum.length || cosine(w.sum, into.sum) < this.o.same) continue
+      if (w === into || !w.n || w.as || into.as || !talk.voices.includes(w) || w.sum.length !== into.sum.length || cosine(w.sum, into.sum) < same) continue
       const [keep, drop] = w.n < into.n ? [w, into] : [into, w]
       // One person under two names: the earlier voice's name stays, and what the other taught is taken back.
       if (drop.name && !keep.name) {

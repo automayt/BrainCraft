@@ -12,6 +12,7 @@ import { isWiki } from '../model/wiki'
 import { ALL_PICKS, type MeetingLine, type MeetingPicks, agendaOf, glossaryOf, howLong, ideasOf, joinFragments, meetingItems, transcriptText, untitledMeeting } from '../model/meeting'
 import { isStock, sameWords } from '../ai/heardOnce'
 import { type MeetingRecord, type ReplayStep, type Snapshot, continuedRecord, emptySnapshot, snapshot, stepBetween } from '../model/meetingReplay'
+import { moreWords, voicesWorkedOut } from '../model/meetingReview'
 import { timeAgo } from './Boards'
 import { useLinkPicker } from './NotesPanel'
 import { PersonMention } from './PersonMention'
@@ -416,12 +417,15 @@ export function AiPanel({ onClose, flow = false, onFlow }: { onClose: () => void
       stalled = true
       ctrl.abort()
     })
+    /** It has changed the board since it last said anything: what it says next starts a new line. */
+    let changed = false
     try {
       await ask(
         {
           text: (d) => {
             quiet.poke()
-            reply.text += d
+            reply.text = moreWords(reply.text, d, changed)
+            if (d.trim()) changed = false
             refresh()
           },
           status: (st) => {
@@ -430,6 +434,7 @@ export function AiPanel({ onClose, flow = false, onFlow }: { onClose: () => void
           },
           proposal: (p) => {
             quiet.poke()
+            changed = true
             reply.proposals.push(p)
             // Changes elsewhere can't be shown on this board; their card says where they go.
             if (!p.target && p.status === 'pending') editor.previewAi(p)
@@ -526,7 +531,7 @@ export function AiPanel({ onClose, flow = false, onFlow }: { onClose: () => void
       if (how !== 'meeting') return
       // Voices worked out from what was said ("Who: Voice 2 = Sam").
       const words = reply?.text ?? ''
-      for (const m of words.matchAll(/^\s*who\s*:\s*(.+?)\s*=\s*(.+?)\s*$/gim)) talk.guessVoice(m[1], m[2])
+      for (const w of voicesWorkedOut(words)) talk.guessVoice(w.voice, w.name)
       // What it did, kept apart from what people said (a turn that failed did nothing).
       const noted = plainLine(words.replace(/^\s*who\s*:.*$/gim, ''))
       if (reply && noted) log.current.did.push({ at: meetingClock(), text: noted })

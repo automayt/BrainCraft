@@ -242,6 +242,8 @@ function Announcement() {
 type VoiceSettings = Record<VoiceKey, number>
 interface VoicesShown extends VoiceSettings {
   on: boolean
+  /** What the first two came to in the last meeting, fitted to its sound. */
+  fitted?: { threshold: number; same: number } | null
   defaults: VoiceSettings
   min: number
   max: number
@@ -294,6 +296,11 @@ function MeetingVoices() {
       <p className="muted">
         In MeetingNotes, the server puts each phrase to a voice, so the notes know who said what. These say how alike two phrases must sound to be the same
         person. Different people usually come out about 0.5 to 0.6 alike, and the same person about 0.8 to 0.95. Changes apply from the next phrase heard.
+      </p>
+      <p className="muted">
+        The first two are for ordinary sound. People heard through one microphone, one room or one call all sound more alike, so in each meeting the server
+        fits them to how alike voices are in that meeting’s sound; they seldom need changing.
+        {saved.fitted && ` In the last meeting they came to ${saved.fitted.threshold.toFixed(2)} and ${saved.fitted.same.toFixed(2)}.`}
       </p>
       {!saved.on && <p className="admin-voices-off">This server isn’t telling voices apart yet: it needs a speaker model as well as speech to text (see the server guide). What you set here applies once it does.</p>}
       {VOICE_CONTROLS.map((c) => (

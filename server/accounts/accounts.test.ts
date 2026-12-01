@@ -240,10 +240,15 @@ describe('admins', () => {
     const cookie = cookieOf(await call(a, 'POST', '/api/auth/setup', { email: 'ann@x.org', name: 'Ann', password: 'a long password' }))
     const shown = (await call(a, 'GET', '/api/admin/settings', undefined, { cookie })).body.voices
     // The server's own: from its environment where set, built in otherwise.
-    expect(shown).toEqual({ on: true, defaults: { threshold: 0.7, same: 0.85, recall: 0.9 }, threshold: 0.7, same: 0.85, recall: 0.9, min: 0.3, max: 0.99 })
+    expect(shown).toEqual({ on: true, defaults: { threshold: 0.7, same: 0.87, recall: 0.9 }, threshold: 0.7, same: 0.87, recall: 0.9, min: 0.3, max: 0.99, fitted: null })
+    // What they came to in the last meeting, fitted to its sound, when the server says.
+    const fitting = new Accounts({ dir: tempDir() })
+    fitting.useVoices({ on: true, defaults: voices.defaults(), use: () => {}, fitted: () => ({ threshold: 0.87, same: 0.93 }) })
+    const admin = cookieOf(await call(fitting, 'POST', '/api/auth/setup', { email: 'ann@x.org', name: 'Ann', password: 'a long password' }))
+    expect((await call(fitting, 'GET', '/api/admin/settings', undefined, { cookie: admin })).body.voices).toMatchObject({ fitted: { threshold: 0.87, same: 0.93 } })
     const put = await call(a, 'PUT', '/api/admin/settings', { voices: { threshold: 0.764, recall: 0.92 } }, { cookie })
-    expect(put.body.voices).toMatchObject({ threshold: 0.76, same: 0.85, recall: 0.92 })
-    expect(voices.settings()).toEqual({ threshold: 0.76, same: 0.85, recall: 0.92 })
+    expect(put.body.voices).toMatchObject({ threshold: 0.76, same: 0.87, recall: 0.92 })
+    expect(voices.settings()).toEqual({ threshold: 0.76, same: 0.87, recall: 0.92 })
     // Out of range, or not a number: refused, and nothing changes.
     for (const bad of [{ threshold: 0.1 }, { same: 1.5 }, { recall: '0.8' }, 'loud', [0.8]])
       expect((await call(a, 'PUT', '/api/admin/settings', { voices: bad }, { cookie })).status).toBe(400)
@@ -251,10 +256,10 @@ describe('admins', () => {
     // Kept across a restart, and used at once.
     const again = new Voices({ threshold: 0.7 })
     new Accounts({ dir }).useVoices({ on: true, defaults: again.defaults(), use: (s) => again.use(s) })
-    expect(again.settings()).toEqual({ threshold: 0.76, same: 0.85, recall: 0.92 })
+    expect(again.settings()).toEqual({ threshold: 0.76, same: 0.87, recall: 0.92 })
     // Back to the server's own, one or all.
     await call(a, 'PUT', '/api/admin/settings', { voices: { threshold: null, recall: null } }, { cookie })
-    expect(voices.settings()).toEqual({ threshold: 0.7, same: 0.85, recall: 0.9 })
+    expect(voices.settings()).toEqual({ threshold: 0.7, same: 0.87, recall: 0.9 })
     expect(a.store.settings.voices).toBeUndefined()
     // In the activity log, in words.
     const log = (await call(a, 'GET', '/api/admin/audit', undefined, { cookie })).body.entries as { text: string }[]
