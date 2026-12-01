@@ -27,6 +27,21 @@ describe('the agenda and the ideas to bring up, as the assistant is asked for th
     expect(ideasOf(board).map((i) => [i.text, i.why, i.raised])).toEqual([['Who signs off the budget?', 'Nobody was named', false]])
   })
 
+  it('asks for notes that make sense of what’s said, and say how things stand', () => {
+    // What the talk amounts to, put together: not a line for each thing said.
+    expect(MEETING_NOTE).toContain('what the talk amounts to, not what was said')
+    expect(MEETING_NOTE).toContain('Remarks that build one thought are one note')
+    expect(MEETING_NOTE).toContain('Never a note for each remark')
+    // What was noted is changed as the meeting goes on, and nothing untrue is left standing.
+    expect(MEETING_NOTE).toContain('look at what you\'ve already noted')
+    expect(MEETING_NOTE).toContain('nothing is left saying what\'s no longer so')
+    expect(MEETING_NOTE).toContain('a decision that\'s overturned gives way to the one that replaces it')
+    // Nothing a reader needs is dropped for brevity.
+    expect(MEETING_NOTE).toContain('every decision, action, open question and risk')
+    // The old wording asked for every point, which read as "write it all down".
+    expect(MEETING_NOTE).not.toContain('Take thorough notes')
+  })
+
   it('say the ideas are kept from meeting to meeting, and never taken off the list', () => {
     expect(MEETING_NOTE).toContain('Never take a row out of it or clear a tick')
     expect(MEETING_NOTE).toContain('kept from meeting to meeting')

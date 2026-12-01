@@ -730,3 +730,140 @@ describe('voices remembered by name', () => {
     expect(c.alike('Nobody', at(1, 0))).toBeNull()
   })
 })
+
+describe('two voices said to be one person', () => {
+  /** Someone heard twice in a meeting, so they count as a voice: its number. */
+  const heard = (v: Voices, meeting: string, sound: Float32Array) => {
+    v.place(meeting, sound, 2)
+    return v.place(meeting, sound, 2)!
+  }
+  // Two sounds that are nothing alike (as one person on two microphones can be), and a third person.
+  const [near, far, other] = [print(1), print(5), print(9)]
+
+  it('takes what’s heard in either sound as that person, from then on', () => {
+    const v = new Voices()
+    expect([heard(v, 'm', near), heard(v, 'm', far), heard(v, 'm', other)]).toEqual([1, 2, 3])
+    expect(v.combine('m', 2, 1)).toBe(true)
+    // Both sounds are voice 1 now, however often each is heard; the third person is still theirs.
+    for (let k = 0; k < 6; k++) expect([v.place('m', far, 2), v.place('m', near, 2), v.place('m', other, 2)]).toEqual([1, 1, 3])
+    // Nothing was reported as found alike: it was said by hand, and the app knows.
+    expect(v.merged('m')).toEqual([])
+    // Said again, or the other way round: still one, and nothing changes.
+    expect(v.combine('m', 2, 1)).toBe(true)
+    expect(v.combine('m', 1, 2)).toBe(true)
+    expect(v.place('m', far, 2)).toBe(1)
+  })
+
+  it('keeps the name of the one that stays, or takes the other’s when it has none', () => {
+    const book = new VoiceBook()
+    const v = new Voices({ book })
+    heard(v, 'm', near)
+    heard(v, 'm', far)
+    v.name('m', 2, 'Sam')
+    expect(book.list().map((x) => x.name)).toEqual(['Sam'])
+    // Voice 2 (Sam) is voice 1, which had no name: voice 1 is Sam.
+    expect(v.combine('m', 2, 1)).toBe(true)
+    expect(v.nameOf('m', 1)).toBe('Sam')
+    // Asked by the number that went, it's the same person.
+    expect(v.nameOf('m', 2)).toBe('Sam')
+    expect(v.place('m', far, 2)).toBe(1)
+    expect(book.list().map((x) => x.name)).toEqual(['Sam'])
+    // Both named, differently: the one that stays keeps its name, and the other's is no longer remembered from here.
+    const b2 = new VoiceBook()
+    const w = new Voices({ book: b2 })
+    heard(w, 'm', near)
+    heard(w, 'm', far)
+    w.name('m', 1, 'Brian')
+    w.name('m', 2, 'Wrong')
+    expect(w.combine('m', 2, 1)).toBe(true)
+    expect(w.nameOf('m', 1)).toBe('Brian')
+    expect(b2.list().map((x) => x.name)).toEqual(['Brian'])
+    // Naming either number after that names the one person.
+    w.name('m', 2, 'Bryan')
+    expect(w.nameOf('m', 1)).toBe('Bryan')
+    expect(b2.list().map((x) => x.name)).toEqual(['Bryan'])
+  })
+
+  it('counts them as one of the people there, and follows a voice they’re later found to be', () => {
+    const v = new Voices()
+    heard(v, 'm', near)
+    heard(v, 'm', far)
+    v.combine('m', 2, 1)
+    // Two people in the meeting: one has been heard (in two sounds), so there's room for the other.
+    v.place('m', other, 2, 2)
+    expect(v.place('m', other, 2, 2)).toBe(3)
+    // Now everyone has: a sound like nobody's goes to whoever it's most like, never to someone new.
+    expect(v.place('m', print(14), 2, 2)).not.toBeNull()
+    expect(v.place('m', print(14), 2, 2)).not.toBe(4)
+    // A chain: 3 is 2, and 2 was already 1.
+    const c = new Voices()
+    heard(c, 'm', near)
+    heard(c, 'm', far)
+    heard(c, 'm', other)
+    c.combine('m', 2, 1)
+    c.combine('m', 3, 2)
+    expect([c.place('m', near, 2), c.place('m', far, 2), c.place('m', other, 2)]).toEqual([1, 1, 1])
+    // And when the one they went into is itself put with another, they go along.
+    const d = new Voices()
+    heard(d, 'm', near)
+    heard(d, 'm', far)
+    heard(d, 'm', other)
+    d.combine('m', 3, 2)
+    d.combine('m', 2, 1)
+    expect([d.place('m', near, 2), d.place('m', far, 2), d.place('m', other, 2)]).toEqual([1, 1, 1])
+  })
+
+  it('refuses voices that aren’t there', () => {
+    const v = new Voices()
+    heard(v, 'm', near)
+    expect(v.combine('m', 2, 1)).toBe(false)
+    expect(v.combine('m', 1, 7)).toBe(false)
+    expect(v.combine('nowhere', 1, 2)).toBe(false)
+    expect(v.combine('m', 0, 1)).toBe(false)
+  })
+
+  it('is asked for over the wire', async () => {
+    const gate = new AiGate({ password: '', equal: (a, b) => a === b, visitor: () => '1.2.3.4', limit: 1000 })
+    let next = near
+    const book = new VoiceBook()
+    const t = new Transcriber({
+      baseUrl: 'http://whisper.test/v1',
+      model: 'whisper-1',
+      gate,
+      fetch: (async () => new Response(JSON.stringify({ text: 'hi' }), { status: 200 })) as typeof fetch,
+      voices: { embedder: { embed: () => next }, voices: new Voices({ book }), who: () => 'me', book },
+    })
+    const call = async (method: string, path: string, body?: Buffer) => {
+      const r = res()
+      const chunk = body ?? Buffer.alloc(0)
+      const request = Object.assign(req(method, { 'content-type': body && body[0] === 0x52 ? 'audio/wav' : 'application/json', 'x-braincraft': '1' }), {
+        on(event: string, fn: (x?: unknown) => void) {
+          if (event === 'data' && chunk.length) fn(chunk)
+          if (event === 'end') fn()
+          return this
+        },
+      }) as unknown as IncomingMessage
+      const url = new URL(`http://localhost${path}`)
+      if (url.pathname === '/api/ai/voices') await t.voicesRoute(request, r, url)
+      else await t.handle(request, r, url)
+      const out = await r.reply
+      return { status: out.status, body: out.body as Record<string, unknown> }
+    }
+    const say = async (sound: Float32Array) => {
+      next = sound
+      return (await call('POST', '/api/ai/transcribe?voices=meeting1', wav(2))).body
+    }
+    const same = (voice: unknown, into: unknown) => call('POST', '/api/ai/voices?voices=meeting1', Buffer.from(JSON.stringify({ voice, same: into })))
+    for (const s of [near, near, far, far]) await say(s)
+    expect((await say(far)).voice).toBe(2)
+    await call('POST', '/api/ai/voices?voices=meeting1', Buffer.from(JSON.stringify({ voice: 1, name: 'Sam' })))
+    expect(await same(2, 1)).toEqual({ status: 200, body: { voice: 1, was: 2, name: 'Sam' } })
+    // What's heard in the other sound is Sam's now, and says so.
+    expect(await say(far)).toEqual({ text: 'hi', voice: 1, name: 'Sam' })
+    expect((await same(2, 2)).status).toBe(400)
+    expect((await same(2, 'one')).status).toBe(400)
+    expect((await same(9, 1)).status).toBe(404)
+    // Another conversation's voices aren't these.
+    expect((await call('POST', '/api/ai/voices?voices=meeting2', Buffer.from(JSON.stringify({ voice: 2, same: 1 })))).status).toBe(404)
+  })
+})

@@ -200,17 +200,40 @@ export async function meetingPeople(ws: Workspace, editor: Editor, frame: Id): P
 
 /**
  * One correction for a whole meeting: a person's name changed on everything in its frame, in its
- * record (transcript and review), and in the voices the server remembers.
+ * record (transcript and review), and in the voices the server remembers. A name someone else in
+ * the meeting already has makes the two one person (one person heard as two voices): everything
+ * either said is theirs, and the speaker timeline and mind map are made again with one of them.
  */
 export async function renamePerson(ws: Workspace, editor: Editor, frame: Id, from: string, to: string, password?: string) {
   const name = to.replace(/[[\]\n]+/g, ' ').trim().slice(0, 40)
   if (!name || name === from) return
   editor.renameInMeeting(frame, from, name)
   const record = await recordOf(ws, editor, frame)
+  let joined = false
   if (typeof record !== 'string') {
     const same = (w?: string) => (w && w.toLowerCase() === from.toLowerCase() ? name : w)
+    // Someone else in the meeting has that name already: the two are one person.
+    joined = from.toLowerCase() !== name.toLowerCase() && [...record.lines.map((l) => l.who), ...(record.review?.ideas ?? []).map((i) => i.who)].some((w) => w?.toLowerCase() === name.toLowerCase())
     const lines = record.lines.map((l) => (same(l.who) !== l.who ? { ...l, who: same(l.who) } : l))
-    await saveRecord(ws, editor, frame, { ...record, v: 2, lines, ...(record.review ? { review: renameInReview(record.review, from, name) } : {}) })
+    const review = record.review ? renameInReview(record.review, from, name) : undefined
+    await saveRecord(ws, editor, frame, { ...record, v: 2, lines, ...(review ? { review } : {}) })
+    // One row for them on the speaker timeline, not two with the same name (views changed by hand stay as they are).
+    if (joined && review) {
+      const at = editor.board.items.find((i) => i.id === frame)
+      editor.polishMeeting({
+        frame,
+        title: at?.text || record.title,
+        review,
+        detail: at?.meeting?.detail ?? firstDetail(review),
+        picks: { ...ALL_PICKS, ...record.picks },
+        length: record.length,
+        howLong: howLong(record.length),
+        lines,
+        people: peopleOf(review, lines),
+        arrange: false,
+        only: ['map', 'timeline'],
+      })
+    }
   }
   // A voice the server remembers by the old name is known by the new one from now on.
   if (ws.server && !unnamedVoice(from))
@@ -220,7 +243,7 @@ export async function renamePerson(ws: Workspace, editor: Editor, frame: Id, fro
       credentials: 'include',
       headers: { 'content-type': 'application/json', 'x-braincraft': '1', ...(password ? { 'x-braincraft-ai-password': password } : {}) },
     }).catch(() => {})
-  editor.setStatus(`“${from}” is “${name}” everywhere in this meeting`)
+  editor.setStatus(joined ? `“${from}” and “${name}” are one person everywhere in this meeting` : `“${from}” is “${name}” everywhere in this meeting`)
 }
 
 /** What's left from the last meeting on this board, for the next one's agenda. */

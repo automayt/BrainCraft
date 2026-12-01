@@ -268,16 +268,23 @@ export class Transcriber {
     if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' })
     const talk = url.searchParams.get('voices') ?? ''
     if (!/^[\w-]{6,40}$/.test(talk)) return json(res, 400, { error: 'Say which conversation (?voices=)' })
-    let body: { voice?: unknown; name?: unknown; guess?: unknown }
+    let body: { voice?: unknown; name?: unknown; guess?: unknown; same?: unknown }
     try {
       body = JSON.parse((await readRaw(req, 2048)).toString('utf8') || '{}') as typeof body
     } catch {
       return json(res, 400, { error: 'Send {"voice": 2, "name": "Sam"}' })
     }
     const n = Number(body.voice)
+    const conversation = `${v.who(req)} ${talk}`
+    if (body.same !== undefined) {
+      // Two voices are one person: {"voice": 3, "same": 1} says voice 3 is voice 1.
+      const into = Number(body.same)
+      if (!Number.isInteger(n) || n < 1 || !Number.isInteger(into) || into < 1 || n === into) return json(res, 400, { error: 'Send {"voice": 3, "same": 1}' })
+      if (!v.voices.combine(conversation, n, into)) return json(res, 404, { error: 'One of those voices isn’t in this conversation (any more)' })
+      return json(res, 200, { voice: into, was: n, name: v.voices.nameOf(conversation, into) })
+    }
     const name = typeof body.name === 'string' ? cleanName(body.name) : ''
     if (!Number.isInteger(n) || n < 1 || !name) return json(res, 400, { error: 'Send {"voice": 2, "name": "Sam"}' })
-    const conversation = `${v.who(req)} ${talk}`
     if (!v.voices.name(conversation, n, name, body.guess === true)) return json(res, 404, { error: 'That voice isn’t in this conversation (any more)' })
     // What it's called now: a name worked out doesn't replace one a person gave.
     return json(res, 200, { voice: n, name: v.voices.nameOf(conversation, n) ?? name })

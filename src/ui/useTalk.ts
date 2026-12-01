@@ -214,6 +214,29 @@ export function useTalk(o: TalkOptions) {
       headers: { 'content-type': 'application/json', 'x-braincraft': '1', ...(password ? { 'x-braincraft-ai-password': password } : {}) },
     }).catch(() => {})
   }
+  /** Tells the server two voices are one person, so what it hears as either is that person from then on. */
+  const combine = (from: number, into: number) => {
+    const { server, password, serverVoices } = latest.current
+    if (!server || !serverVoices || !conversationRef.current || from < 1 || into < 1) return
+    void fetch(serverUrl(server, `api/ai/voices?voices=${conversationRef.current}`), {
+      method: 'POST',
+      body: JSON.stringify({ voice: from, same: into }),
+      credentials: 'include',
+      headers: { 'content-type': 'application/json', 'x-braincraft': '1', ...(password ? { 'x-braincraft-ai-password': password } : {}) },
+    }).catch(() => {})
+  }
+  /** Two voices said to be one person, by hand: here, for the assistant, and on the server. */
+  const join = (from: number, into: number) => {
+    from = whose(from)
+    into = whose(into)
+    if (from === into || !voicesRef.current.some((v) => v.n === from) || !voicesRef.current.some((v) => v.n === into)) return
+    // The one that stays keeps its own name; without one it takes the other's, worked out or not.
+    const kept = voicesRef.current.find((v) => v.n === into)!
+    if (!named(kept) && guessed.current.has(from)) guessed.current.add(into)
+    guessed.current.delete(from)
+    merge(from, into)
+    combine(from, into)
+  }
   /** A voice's name: the assistant hears it, and changes it on what it made. A name another voice has makes them one. */
   const callVoice = (n: number, name: string) => {
     n = whose(n)
@@ -548,11 +571,20 @@ export function useTalk(o: TalkOptions) {
     nameVoice: (n: number, name: string) => {
       const clean = name.replace(/[[\]\n]+/g, ' ').trim().slice(0, 40)
       if (!clean) return
+      // Another voice's name (or its number: "Voice 2"): the two are one person, and nothing new is remembered by that name.
+      const other = voicesRef.current.find((v) => v.n !== whose(n) && v.name.toLowerCase() === clean.toLowerCase())
+      if (other) return join(n, other.n)
       // Named by hand: it stays, whatever is worked out later. (The same name as was worked out: now it's checked.)
       if (guessed.current.delete(whose(n))) setTick((t) => t + 1)
       callVoice(n, clean)
       remember(n, clean, false)
     },
+    /**
+     * Two voices are one person (heard as two: another microphone, the far end of the room): `from`
+     * is `into` from now on. The assistant hears so and puts it right on the board, and the server
+     * takes what it hears in either sound as that person.
+     */
+    sameVoice: join,
     /**
      * A voice worked out from what was said ("Voice 2" is Sam, from "thanks, Sam" and the answer;
      * or "The call" is Sam, when the person says who they're talking to): named for this meeting,

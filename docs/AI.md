@@ -162,10 +162,20 @@ meeting** on a blank board, or Ctrl K → MeetingNotes) is Flowstate for a
 meeting: you're talking to other people, not to the assistant, and it takes
 the notes on the board as the meeting goes.
 
-- It writes down every point, proposal, number, date, decision, action item
-  and open question, each a complete idea in a few words of its own (never
-  "yeah", half a sentence, or words speech to text wasn't sure of), and keeps
-  shaping them:
+- It notes what the talk amounts to, not what was said: the point being
+  made, with its reason or what follows from it, in words of its own that
+  someone who wasn't there would understand. Remarks that build one thought
+  are one note; a question and its answer are one note, written as the
+  answer; a back-and-forth is one note saying each side's position and where
+  it was left. Never a note for each remark, "yeah", half a sentence, or
+  words speech to text wasn't sure of.
+- The notes say how things stand now. What's said later changes what was
+  noted earlier rather than sitting beside it: when the meeting changes its
+  mind, the note says what stands and why it changed, and nothing is left
+  saying what's no longer so (in the mind map or in the table). Every
+  decision, action, open question and risk is kept, with the numbers, names
+  and dates it rests on.
+- It keeps shaping them:
   - the notes themselves are a mind map, with the meeting's subject in the
     middle, a branch for each main concept, topics within those, and the
     points under them, grouped by meaning; a branch with more than about
@@ -503,8 +513,15 @@ each person's ideas down as theirs.
 - Once a second voice is heard, a **Voices** strip appears (in Flowstate,
   above the words at the bottom; in the panel, in the talking bar). Click a
   voice to name it ("Sam"). The assistant hears the name, uses it from then on,
-  and changes the voice to the name on what it already made. Giving a voice a
-  name another voice has makes them one person.
+  and changes the voice to the name on what it already made.
+- **One person heard as two voices.** Click either voice: beside the name
+  box are the other voices, under **or the same person as**. Pick one, and
+  the voice you clicked is that person: everything it said is theirs, on the
+  board and in the transcript, and from then on the server takes what it
+  hears in either sound as them (it keeps both sounds, so they aren't split
+  again the next time they speak from across the room or on another
+  microphone). The one you pick keeps its name; without one it takes the
+  other's. Typing a name another voice already has does the same.
 - **A voice with a name is remembered.** The server keeps what it sounds like
   under that name, and from then on knows that voice in every meeting, named
   from the start: the voice is who someone is. It learns them better each
@@ -539,6 +556,10 @@ each person's ideas down as theirs.
   → People in this meeting) lists who spoke; renaming one changes the name
   on everything in the frame, in the transcript and in the meeting's record,
   and a voice the server remembers is known by the new name from then on.
+  When one person was heard as two there, pick who they are under **Same
+  person as** (or give one the other's name): everything either said is
+  theirs, and the speaker timeline and mind map are made again with one of
+  them, not two.
 - Talking on your own, nothing changes: one voice is just you.
 - It needs to hear everyone: a laptop in a meeting room, or a call on the
   computer's speakers. With headphones on a call, use **Hear the call too**,

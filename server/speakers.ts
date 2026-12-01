@@ -147,6 +147,13 @@ interface Voice {
   taught?: { sum: Float32Array; heard: number }
   /** While it's only a maybe: the phrases heard as it so far, by the names the app gave them. */
   phrases?: string[]
+  /**
+   * Said by a person to be the same person as this other voice (their number): what's heard as
+   * this one is theirs. It keeps its own sound, so that person is still known by either of the
+   * two ways they were heard (another microphone, a cold, the far end of the room). Putting the
+   * two sounds together would make one that's like neither, and they'd be heard as someone new again.
+   */
+  as?: number
 }
 
 interface Talk {
@@ -223,7 +230,43 @@ export class Voices {
 
   /** Who a voice in a conversation is, when it's been named or recognised. */
   nameOf(conversation: string, n: number): string | null {
-    return this.talks.get(conversation)?.voices.find((v) => v.n === n)?.name ?? null
+    const talk = this.talks.get(conversation)
+    const v = talk?.voices.find((x) => x.n === n)
+    return (v && talk ? this.person(talk, v).name : undefined) ?? null
+  }
+
+  /** The voice a voice is counted as: itself, or the one a person said it's the same as. */
+  private person(talk: Talk, v: Voice): Voice {
+    return (v.as ? talk.voices.find((x) => x.n === v.as) : undefined) ?? v
+  }
+
+  /**
+   * Two voices in a conversation are one person, said by hand: `from` is `into` from now on, and
+   * so is everything heard in either of their sounds. `into` keeps its name; without one it takes
+   * `from`'s. False when either isn't a voice in the conversation.
+   */
+  combine(conversation: string, from: number, into: number): boolean {
+    const talk = this.talks.get(conversation)
+    const a = talk?.voices.find((v) => v.n === from && v.n > 0)
+    const b = talk?.voices.find((v) => v.n === into && v.n > 0)
+    if (!talk || !a || !b) return false
+    const keep = this.person(talk, b)
+    const drop = this.person(talk, a)
+    if (keep === drop) return true
+    if (drop.name && !keep.name) {
+      keep.name = drop.name
+      keep.taught = drop.taught
+      keep.guessed = drop.guessed
+      keep.recalled = drop.recalled
+    } else this.untaught(drop)
+    drop.name = undefined
+    drop.taught = undefined
+    drop.guessed = undefined
+    drop.recalled = undefined
+    // Whatever was the same as the one that went is the same as the one that stays.
+    for (const v of talk.voices) if (v === drop || v.as === drop.n) v.as = keep.n
+    talk.at = this.o.now()
+    return true
   }
 
   /**
@@ -236,7 +279,9 @@ export class Voices {
    * when the two sound like one person (or a wrong guess would spoil what's remembered of them).
    */
   name(conversation: string, n: number, name: string, guessed = false): boolean {
-    const v = this.talks.get(conversation)?.voices.find((x) => x.n === n)
+    const talk = this.talks.get(conversation)
+    const found = talk?.voices.find((x) => x.n === n)
+    const v = found && talk ? this.person(talk, found) : undefined
     const clean = cleanName(name)
     const book = this.o.book
     if (!v || !clean) return false
@@ -295,7 +340,8 @@ export class Voices {
   /** A voice sure enough to count, and not yet anyone: maybe someone known from another meeting. */
   private recognise(talk: Talk, v: Voice) {
     const book = this.o.book
-    if (!book || v.name || !v.n) return
+    // (Not one that's another voice by hand: its name is that voice's.)
+    if (!book || v.name || !v.n || v.as) return
     const best = book.best(v.sum)
     if (!best || best.score < this.o.recall) return
     // Two voices in one meeting can't both be them: the likelier one already has the name.
@@ -339,13 +385,13 @@ export class Voices {
       return { best, score }
     }
     const most = talk.people ?? this.o.most
-    // Everyone's been heard: it's one of them.
-    if (known.length >= most) {
+    // Everyone's been heard: it's one of them. (Two voices that are one person by hand count once.)
+    if (known.filter((v) => !v.as).length >= most) {
       talk.voices = talk.voices.filter((v) => v.n)
       const { best, score } = nearest(known)
       if (!best) return null
       // Only a phrase that sounds like them shapes what they sound like.
-      return score >= this.o.threshold ? this.join(talk, best, p, now, phrase) : best.n
+      return score >= this.o.threshold ? this.join(talk, best, p, now, phrase) : this.person(talk, best).n
     }
     // Whichever voice, or maybe, it's most like takes it, when it's like enough. (Once, a voice
     // already known came first: someone new who sounded a little like them went to them, and
@@ -353,7 +399,10 @@ export class Voices {
     const { best, score } = nearest(fits)
     if (best && score >= this.o.threshold) return this.join(talk, best, p, now, phrase)
     // Too short to be sure it's someone new: the nearest voice already known, left as it was.
-    if (seconds < this.o.shortest) return nearest(known).best?.n ?? null
+    if (seconds < this.o.shortest) {
+      const near = nearest(known).best
+      return near ? this.person(talk, near).n : null
+    }
     // Maybe someone new: a voice once heard again.
     talk.voices.push({ n: 0, sum: Float32Array.from(p), heard: 1, at: now, phrases: phrase ? [phrase] : [] })
     const maybes = talk.voices.filter((v) => !v.n)
@@ -406,7 +455,8 @@ export class Voices {
     // Grown like another voice: they were one person all along, and the earlier number stays.
     let into = v
     for (const w of [...talk.voices]) {
-      if (w === into || !w.n || !talk.voices.includes(w) || w.sum.length !== into.sum.length || cosine(w.sum, into.sum) < this.o.same) continue
+      // (One that's another voice by hand stays as it is: it's that person already, in another of their sounds.)
+      if (w === into || !w.n || w.as || into.as || !talk.voices.includes(w) || w.sum.length !== into.sum.length || cosine(w.sum, into.sum) < this.o.same) continue
       const [keep, drop] = w.n < into.n ? [w, into] : [into, w]
       // One person under two names: the earlier voice's name stays, and what the other taught is taken back.
       if (drop.name && !keep.name) {
@@ -420,9 +470,10 @@ export class Voices {
       keep.at = now
       talk.voices.splice(talk.voices.indexOf(drop), 1)
       talk.merged.push([drop.n, keep.n])
+      for (const x of talk.voices) if (x.as === drop.n) x.as = keep.n
       into = keep
     }
-    return into.n
+    return this.person(talk, into).n
   }
 
   private forget(now: number) {

@@ -12455,6 +12455,30 @@ button.inbox-entry:focus-visible {
   outline: none;
 }
 
+/* Naming a voice: the box, and the other voices it might be the same person as. */
+.voice-naming,
+.voice-same {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.voice-same-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.voice-same .voice-name {
+  border-style: dashed;
+  border-color: var(--border-strong);
+}
+
+.voice-same .voice-name:hover {
+  border-style: solid;
+  border-color: var(--accent);
+}
+
 .flow-voice .voice-names {
   justify-content: center;
   margin-bottom: 10px;
@@ -13615,6 +13639,72 @@ button.inbox-entry:focus-visible {
 }
 
 /* ----- the board's brief for the assistant ----- */
+
+/* Who was in a meeting: each person, a name to correct, and who they're the same person as. */
+.modal.meeting-people {
+  width: min(620px, calc(100% - 32px));
+  max-height: 80vh;
+}
+
+.meeting-people-body {
+  padding: 14px 20px 18px;
+  overflow-y: auto;
+}
+
+.meeting-people-body p {
+  margin: 0 0 14px;
+  line-height: 1.5;
+}
+
+.meeting-people-body ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.meeting-people-body form,
+.meeting-people-body label {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.meeting-people-body label {
+  flex: 1 1 250px;
+  flex-wrap: nowrap;
+}
+
+.meeting-person {
+  flex: none;
+  width: 7.5em;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meeting-people-body input,
+.meeting-people-body select {
+  min-width: 0;
+  padding: 7px 10px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-ctl);
+}
+
+.meeting-people-body input {
+  flex: 1;
+}
+
+.meeting-people-body select {
+  max-width: 11.5em;
+}
 
 .modal.brief-dialog {
   width: min(600px, calc(100% - 32px));

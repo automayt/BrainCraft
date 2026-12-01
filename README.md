@@ -813,7 +813,7 @@ shares live exactly like a board.
   assistant goes by it in everything it does there, and in a meeting it's
   what tells the notes what's on topic.
 - **MeetingNotes:** Flowstate for a meeting. The assistant listens and takes
-  the notes on the board as you meet: a mind map of every point, the flows,
+  the notes on the board as you meet: a mind map of what the talk amounts to (not a line for each thing said), the flows,
   sequences and timelines people describe drawn as they go, and a table of
   decisions and actions with who and when. When it ends, it all goes in one
   frame named for the meeting, with its transcript. It starts with an

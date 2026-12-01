@@ -776,7 +776,7 @@ export function AiPanel({ onClose, flow = false, onFlow }: { onClose: () => void
         onMute={talk.mute}
         problem={problem}
         onLeave={() => onFlow?.(false)}
-        voices={<VoiceNames voices={talk.voices} onName={talk.nameVoice} />}
+        voices={<VoiceNames voices={talk.voices} onName={talk.nameVoice} onSame={talk.sameVoice} />}
         meeting={
           editor.meeting
             ? {
@@ -1291,7 +1291,7 @@ export function AiPanel({ onClose, flow = false, onFlow }: { onClose: () => void
               <button type="button" className="primary" onClick={() => talk.stop()}>
                 Stop talking
               </button>
-              <VoiceNames voices={talk.voices} onName={talk.nameVoice} />
+              <VoiceNames voices={talk.voices} onName={talk.nameVoice} onSame={talk.sameVoice} />
             </div>
           )}
         </>
