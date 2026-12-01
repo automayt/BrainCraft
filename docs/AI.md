@@ -353,7 +353,9 @@ the notes on the board as the meeting goes.
   part of what replaced it); and what the meeting came to. The notes taken
   while the meeting went on are a working copy: these are the ones kept.
   They cover the whole meeting, its last third as carefully as its first,
-  under no more than eight subjects however long it ran. Every view in the frame is made
+  grouped under the few big subjects it was about: there's no fixed number
+  of them, but something with only a note or two goes under the subject it's
+  nearest to rather than being one of its own. Every view in the frame is made
   from that one record, so they agree:
   - **Overview:** a note that opens with a **summary**, a few sentences
     making sense of the whole meeting for someone who wasn't there (what it
