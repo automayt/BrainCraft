@@ -6,6 +6,7 @@ import {
   contentSig,
   correctSpeakers,
   handEdited,
+  mapNotes,
   mapTree,
   outcomeRows,
   overviewText,
@@ -73,6 +74,73 @@ describe('reading a meeting’s review', () => {
     expect(within.outcomes).toEqual([{ kind: 'decision', text: 'Go' }])
     // A model that goes on and on is cut short.
     expect(parseReview(`Summary:\n${'word '.repeat(600)}`).summary!.length).toBeLessThanOrEqual(1500)
+  })
+
+  it('takes the notes apart from the ideas, in the order written, and the map is made from them', () => {
+    const r = parseReview(`${REVIEW}Notes:
+- 2:10 | Brian | Launch > Date | 1 | The launch moved from April to May: May avoids the conference clash
+- 0:45 | Sam | Launch > Venue | 2 | Venue still open: three downtown are under budget, and Brian is to book one by 20 Nov
+- 1:05 | ? | Budget | 3 | Catering can come out of marketing
+- no time | Sam | Launch | 1 | Not a note
+Summary:
+It moved to May.
+`)
+    // Subject by subject, as written: not put in order of time, as the ideas are.
+    expect(r.notes!.map((n) => [n.at, n.who, n.path.join(' > '), n.weight])).toEqual([
+      [130_000, 'Brian', 'Launch > Date', 1],
+      [45_000, 'Sam', 'Launch > Venue', 2],
+      [65_000, undefined, 'Budget', 3],
+    ])
+    expect(r.ideas).toEqual(parseReview(REVIEW).ideas)
+    expect(r.summary).toBe('It moved to May.')
+    // The map says how things stood, not what was said in turn.
+    const map = mapTree(r, 3, 'Q3 launch')
+    const leaves = map.order.filter((i) => i).map((i) => i!.text)
+    expect(leaves).toEqual(r.notes!.map((n) => n.text))
+    expect(map.tree.children!.map((c) => c.text)).toEqual(['Launch', 'Budget'])
+    // At a level of detail: the notes that matter that much...
+    expect(mapNotes(r, 1).map((n) => n.at)).toEqual([130_000])
+    expect(mapNotes(r, 2)).toHaveLength(2)
+    // ...and never a map of nothing.
+    const minor = parseReview('Ideas:\n- 0:45 | Sam | Launch | 1 | An idea\nNotes:\n- 0:45 | Sam | Launch | 3 | A small note\n')
+    expect(mapNotes(minor, 1).map((n) => n.text)).toEqual(['A small note'])
+    // A review from before there were notes: the map is made from its ideas, as it was.
+    const old = parseReview(REVIEW)
+    expect(old.notes).toBeUndefined()
+    expect(mapNotes(old, 3)).toEqual(old.ideas)
+    expect(mapTree(old, 3, 'Q3 launch').order.filter((i) => i)).toHaveLength(old.ideas.length)
+  })
+
+  it('reads a list written without its dashes', () => {
+    const r = parseReview(`Title: Launch
+Outcomes:
+Decision: Launch moves to May
+Action: Book the venue | Brian | 20 Nov
+A remark that isn't one.
+Ideas:
+0:45 | Sam | Launch > Venue | 1 | Three venues downtown are all under budget
+[2:10] | Brian | Launch > Date | 2 | May avoids the conference clash
+Three venues is a lot.
+Notes:
+2:10 | Brian | Launch > Date | 1 | The launch moved to May
+`)
+    expect(r.outcomes).toEqual([
+      { kind: 'decision', text: 'Launch moves to May' },
+      { kind: 'action', text: 'Book the venue', who: 'Brian', when: '20 Nov' },
+    ])
+    expect(r.ideas.map((i) => i.text)).toEqual(['Three venues downtown are all under budget', 'May avoids the conference clash'])
+    expect(r.notes!.map((i) => i.text)).toEqual(['The launch moved to May'])
+  })
+
+  it('keeps the notes through a name corrected and a file read back', () => {
+    const r = parseReview(`${REVIEW}Notes:\n- 0:45 | Brian | Launch > Venue | 1 | Brian books the venue once Sam hears from finance\n`)
+    const renamed = renameInReview(r, 'Brian', 'Bryan')
+    expect(renamed.notes).toEqual([{ at: 45_000, who: 'Bryan', path: ['Launch', 'Venue'], weight: 1, text: 'Bryan books the venue once Sam hears from finance' }])
+    expect(renameInReview(parseReview(REVIEW), 'Brian', 'Bryan').notes).toBeUndefined()
+    const back = cleanReview(JSON.parse(JSON.stringify(r)))!
+    expect(back.notes).toEqual(r.notes)
+    expect(cleanReview({ ideas: [], outcomes: [], notes: 'nope' })!.notes).toBeUndefined()
+    expect(cleanReview({ ideas: [], outcomes: [], notes: [{ at: 1, text: 'x'.repeat(2000), path: ['A'] }, { text: 'no time' }] })!.notes).toEqual([{ at: 1, text: 'x'.repeat(500), path: ['A'], weight: 2 }])
   })
 
   it('keeps the summary through a name corrected and a file read back', () => {

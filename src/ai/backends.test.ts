@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { addItem, emptyBoard, newItem } from '../model/board'
 import { fakeMeasure } from '../model/test-helpers'
 import { Assistant, type Proposal, describeError } from './assistant'
-import { BackendError, CommandBackend, FenceFilter, INVALID_TOOL, type Message, OpenAiBackend, commandPrompt, parseToolBlocks, toChatMessages } from './backends'
+import { BackendError, CommandBackend, FenceFilter, INVALID_TOOL, type Message, OpenAiBackend, commandPrompt, parseToolBlocks, toChatMessages, withoutThinking } from './backends'
 import { connectionFor } from './settings'
 
 const tools = [{ name: 'read_board', description: 'Describes the board', input_schema: { type: 'object' as const, properties: {} } }]
@@ -161,5 +161,83 @@ describe('choosing where the assistant runs', () => {
     expect(connectionFor({ ...base, mode: 'openai', openaiBase: 'http://localhost:8000/v1', openaiModel: 'qwen3' }, null, ai)).toMatchObject({ kind: 'openai', base: 'http://localhost:8000/v1', model: 'qwen3', textTools: false })
     expect(connectionFor({ ...base, mode: 'openai', openaiBase: 'http://localhost:8000/v1' }, null, ai)).toBeNull()
     expect(connectionFor({ ...base, mode: 'server' }, 'http://s/', { ...ai, password: true })).toBeNull()
+  })
+})
+
+describe('a model that thinks before it answers', () => {
+  const ask = { system: 'S', messages: [{ role: 'user' as const, content: 'Review this meeting' }], tools: [] }
+  const said = (r: { content: { type: string; text?: string }[] }) => r.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('')
+
+  it('is asked again with its thinking off when it spent its whole answer thinking', async () => {
+    const { f, sent } = sseFetch([
+      // Thinking, kept apart from its words by the server (under either name), until the answer ran out.
+      [delta({ reasoning_content: 'Let me go through the transcript. ' }), delta({ reasoning: 'First, the date…' }, 'length')],
+      [delta({ content: 'Title: Launch planning' }, 'stop')],
+    ])
+    const b = new OpenAiBackend({ base: 'http://x/v1', model: 'm', label: 'm', fetch: f })
+    let streamed = ''
+    const r = await b.turn(ask, (d) => (streamed += d))
+    expect(said(r)).toBe('Title: Launch planning')
+    expect(r.stop).toBe('end_turn')
+    // Its thinking was never shown as words.
+    expect(streamed).toBe('Title: Launch planning')
+    expect(sent).toHaveLength(2)
+    expect(sent[0].body.chat_template_kwargs).toBeUndefined()
+    expect(sent[1].body.chat_template_kwargs).toEqual({ enable_thinking: false })
+    expect(sent[1].body.messages).toEqual(sent[0].body.messages)
+  })
+
+  it('is asked once only when it answered, however much it thought', async () => {
+    const { f, sent } = sseFetch([[delta({ reasoning: 'Thinking it over. ' }), delta({ content: 'Done.' }, 'stop')]])
+    const r = await new OpenAiBackend({ base: 'http://x/v1', model: 'm', label: 'm', fetch: f }).turn(ask, () => {})
+    expect(said(r)).toBe('Done.')
+    expect(r.thought).toBe('Thinking it over. '.length)
+    expect(sent).toHaveLength(1)
+    // An answer cut off part way is no reason either: that's carried on, not started again.
+    const cut = sseFetch([[delta({ content: 'Title: Launch\nOutcomes:' }, 'length')]])
+    const part = await new OpenAiBackend({ base: 'http://x/v1', model: 'm', label: 'm', fetch: cut.f }).turn(ask, () => {})
+    expect(part.stop).toBe('max_tokens')
+    expect(cut.sent).toHaveLength(1)
+  })
+
+  it('keeps the first reply when the server won’t be told not to think, or still writes nothing', async () => {
+    let n = 0
+    const refusing = (async () => {
+      n++
+      if (n === 1) return new Response(`data: ${JSON.stringify(delta({ reasoning: 'Hmm. ' }, 'length'))}\n\ndata: [DONE]\n\n`, { status: 200 })
+      return new Response(JSON.stringify({ error: { message: 'This server doesn’t pass on "chat_template_kwargs"' } }), { status: 400 })
+    }) as unknown as typeof fetch
+    const r = await new OpenAiBackend({ base: 'http://x/v1', model: 'm', label: 'm', fetch: refusing }).turn(ask, () => {})
+    expect(n).toBe(2)
+    expect(r).toMatchObject({ content: [], stop: 'max_tokens', thought: 5 })
+    // Asked without thinking and still nothing: said as it is, and not asked a third time.
+    const { f, sent } = sseFetch([[delta({ reasoning: 'Hmm. ' }, 'length')], [delta({}, 'length')]])
+    const still = await new OpenAiBackend({ base: 'http://x/v1', model: 'm', label: 'm', fetch: f }).turn(ask, () => {})
+    expect(still).toMatchObject({ content: [], stop: 'max_tokens' })
+    expect(sent).toHaveLength(2)
+  })
+
+  it('gives an answer that has to be whole all the room the server has, and holds the rest to a limit', async () => {
+    const usual = sseFetch([[delta({ content: 'Hi.' }, 'stop')]])
+    await new OpenAiBackend({ base: 'http://x/v1', model: 'm', label: 'm', fetch: usual.f }).turn(ask, () => {})
+    expect(usual.sent[0].body.max_tokens).toBe(8192)
+    const whole = sseFetch([[delta({ reasoning: 'Long thought. ' }, 'length')], [delta({ content: 'Title: Launch' }, 'stop')]])
+    await new OpenAiBackend({ base: 'http://x/v1', model: 'm', label: 'm', fetch: whole.f }).turn({ ...ask, room: 'most' }, () => {})
+    // No limit sent: the server allows what's left of the model's context. The same when asked again.
+    expect('max_tokens' in whole.sent[0].body).toBe(false)
+    expect('max_tokens' in whole.sent[1].body).toBe(false)
+    expect(whole.sent[1].body.chat_template_kwargs).toEqual({ enable_thinking: false })
+  })
+
+  it('leaves out thinking that comes inside its words, finished or cut off', async () => {
+    expect(withoutThinking('<think>\nThe date first.\n</think>\n\nTitle: Launch')).toBe('Title: Launch')
+    expect(withoutThinking('Title: Launch\n<thinking>again</thinking>\nOutcomes:')).toBe('Title: Launch\n\nOutcomes:')
+    expect(withoutThinking('<think>never finished, the answer ran out')).toBe('')
+    expect(withoutThinking('No thinking here.')).toBe('No thinking here.')
+    // Thinking in the words until the answer ran out: nothing was written, so it's asked again without.
+    const { f, sent } = sseFetch([[delta({ content: '<think>Let me read the whole transcript' }, 'length')], [delta({ content: '<think>ok</think>Title: Launch' }, 'stop')]])
+    const r = await new OpenAiBackend({ base: 'http://x/v1', model: 'm', label: 'm', fetch: f }).turn(ask, () => {})
+    expect(said(r)).toBe('Title: Launch')
+    expect(sent).toHaveLength(2)
   })
 })

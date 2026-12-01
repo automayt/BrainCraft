@@ -28,6 +28,8 @@ describe('a question answered whole', () => {
     expect(asked).toHaveLength(1)
     expect(asked[0].system).toBe('system')
     expect(asked[0].tools).toEqual([])
+    // An answer that has to be whole is given all the room the model's server has.
+    expect(asked[0].room).toBe('most')
   })
 
   it('carries on an answer that ran out of room, from its last whole line', async () => {
@@ -39,6 +41,7 @@ describe('a question answered whole', () => {
     // The half-written line is gone, and written again whole.
     expect(out).toEqual({ text: 'Ideas:\n- 0:10 | Sam | Launch | 1 | First idea\n- 0:40 | Brian | Launch | 2 | Second idea\nSummary:\nIt moved to June.', cut: false })
     expect(asked).toHaveLength(2)
+    expect(asked[1].room).toBe('most')
     // Asked again with what it wrote, told where to carry on from.
     expect(asked[1].messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user'])
     expect(said(asked[1], 0)).toBe('the transcript')
@@ -73,6 +76,9 @@ describe('a question answered whole', () => {
     const { backend, asked } = model([['', 'max_tokens']])
     await expect(askWhole(backend, 's', 'q')).rejects.toThrow(/ran out of room before it wrote anything/)
     expect(asked).toHaveLength(1)
+    // When it's known to have been thinking, that's what is said, and what to change.
+    const thinker: Backend = { label: 't', turn: async () => ({ content: [], stop: 'max_tokens', thought: 9000 }) }
+    await expect(askWhole(thinker, 's', 'q')).rejects.toThrow(/used all the room its server gives it thinking.*longer context/)
   })
 })
 

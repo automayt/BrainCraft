@@ -43,6 +43,46 @@ const polish = (b: Board, frame: Id, more: Partial<Parameters<typeof polishMeeti
 
 const views = (b: Board, frame: Id) => inFrame(b, frame).reduce<Record<string, number>>((n, i) => ((n[i.meeting?.view ?? 'none'] = (n[i.meeting?.view ?? 'none'] ?? 0) + 1), n), {})
 
+describe('a meeting’s mind map, when its review wrote notes', () => {
+  const noted = parseReview(`Title: Q3 launch planning
+Outcomes:
+- Decision: Launch moves to May
+Ideas:
+- 0:45 | Sam | Launch > Venue | 1 | Three venues downtown are all under budget
+- 2:10 | Brian | Launch > Date | 2 | April was proposed for the launch
+- 3:05 | Sam | Launch > Date | 2 | May avoids the conference clash
+Notes:
+- 3:05 | Sam | Launch > Date | 1 | The launch moved from April to May, which avoids the conference clash
+- 0:45 | Sam | Launch > Venue | 2 | Venue still open: three downtown are under budget
+`)
+
+  it('is made from the notes (how things stood), while the timeline keeps who said what', () => {
+    const { b, frame } = meeting()
+    const out = polish(b, frame, { review: noted })
+    const inside = inFrame(out.board, frame)
+    const map = inside.filter((i) => i.kind === 'mind' && i.meeting?.view === 'map').map((i) => i.text)
+    expect(map).toContain('The launch moved from April to May, which avoids the conference clash')
+    expect(map).toContain('Venue still open: three downtown are under budget')
+    // What was overturned isn't on the map on its own...
+    expect(map).not.toContain('April was proposed for the launch')
+    expect(map).not.toContain('May avoids the conference clash')
+    // ...and is still on the timeline, where it was said.
+    const timeline = inside.filter((i) => i.meeting?.view === 'timeline').map((i) => i.text)
+    expect(timeline.some((t) => t.includes('April was proposed for the launch'))).toBe(true)
+    // A note leads back to when it was settled, and what was said then.
+    const note = inside.find((i) => i.text.startsWith('Venue still open'))!
+    expect(note.meeting?.at).toBe(45_000)
+    expect(note.description).toBe('Said by Sam at 0:45: “There are three venues downtown.”')
+  })
+
+  it('is made from notes alone when a review has no ideas', () => {
+    const { b, frame } = meeting()
+    const only = parseReview('Title: Short\nOutcomes:\n- Decision: Go\nNotes:\n- 0:30 | ? | Launch | 1 | Going ahead in May\n')
+    const out = polish(b, frame, { review: only })
+    expect(inFrame(out.board, frame).some((i) => i.kind === 'mind' && i.text === 'Going ahead in May')).toBe(true)
+  })
+})
+
 describe('a meeting’s views, made from its review', () => {
   it('makes the overview, decisions, actions, mind map and speaker timeline inside the frame, named for the meeting', () => {
     const { b, frame } = meeting()

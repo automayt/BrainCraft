@@ -42,7 +42,7 @@ describe.skipIf(!server && !openai)('a meeting’s review with a real model', ()
     const began = Date.now()
     const reply = await askWhole(backend(), MEETING_REVIEW, TRANSCRIPT)
     const r = parseReview(reply.text)
-    console.log(`THE REVIEW (${Math.round((Date.now() - began) / 1000)} s${reply.cut ? ', cut off' : ''})\n${reply.text}\n\nTHE OVERVIEW\n${overviewText({ title: r.title ?? 'Launch planning', length: '25 min', people: ['Sam', 'Brian', 'Jo', 'Priya'], outcomes: r.outcomes, summary: r.summary })}`)
+    console.log(`THE MAP\n${(r.notes ?? []).map((n) => `- ${n.path.join(' > ')} [${n.weight}]: ${n.text}`).join('\n')}\n\nTHE REVIEW (${Math.round((Date.now() - began) / 1000)} s${reply.cut ? ', cut off' : ''})\n${reply.text}\n\nTHE OVERVIEW\n${overviewText({ title: r.title ?? 'Launch planning', length: '25 min', people: ['Sam', 'Brian', 'Jo', 'Priya'], outcomes: r.outcomes, summary: r.summary })}`)
     expect(reply.cut).toBe(false)
     const of = (k: string) => r.outcomes.filter((o) => o.kind === k)
     const MAY12 = /may (the )?(12|twelfth)|12(th)? (of )?may/i
@@ -71,14 +71,36 @@ describe.skipIf(!server && !openai)('a meeting’s review with a real model', ()
     expect(actions.find((a) => /crash|bug/i.test(a.text))?.who).toBe('Priya')
     expect(actions.find((a) => /finance/i.test(a.text))?.who).toBe('Sam')
     // What nobody picked up.
-    expect(of('question').some((o) => /press kit/i.test(o.text))).toBe(true)
+    expect(r.outcomes.some((o) => /press kit/i.test(o.text))).toBe(true)
 
     // The voice the others called Priya.
     const fixed = correctSpeakers(SAID.map(([, who]) => ({ at: 0, who })), r)
     expect(fixed.renames).toContainEqual({ from: 'Voice 4', to: 'Priya' })
 
-    // Ideas from the start of the meeting and from its end.
-    expect(r.ideas.length).toBeGreaterThanOrEqual(12)
+    const notes = r.notes ?? []
+    const wordsEach = (list: { text: string }[]) => (list.reduce((n, i) => n + i.text.split(/\s+/).length, 0) / Math.max(1, list.length)).toFixed(1)
+    console.log(`ideas: ${r.ideas.length} from ${SAID.length} lines, ${wordsEach(r.ideas)} words each; notes: ${notes.length} (${notes.filter((n) => n.weight < 3).length} above the facts), ${wordsEach(notes)} words each`)
+    // The notes (the mind map is made from them): how things stood at the end, by subject. A handful, not a line for each remark...
+    expect(notes.length).toBeGreaterThanOrEqual(5)
+    const main = notes.filter((n) => n.weight < 3)
+    expect(main.length).toBeGreaterThanOrEqual(4)
+    expect(main.length).toBeLessThanOrEqual(Math.round(SAID.length * 0.3))
+    expect(notes.length).toBeLessThanOrEqual(Math.round(SAID.length * 0.6))
+    // ...the figures they rest on kept somewhere in them (the quote, the budget, the smaller room, legal's date)...
+    const all = notes.map((n) => n.text).join(' ')
+    for (const fact of [/8[,.]?000|2[,.]?000/, /6[,.]?000|budget/i, /120/, /may (the )?(5|fifth)|05-05|three weeks/i]) expect(all).toMatch(fact)
+    // ...where the date ended up, and why...
+    expect(notes.some((n) => JUNE2.test(n.text) && /legal|terms|invitation|notice/i.test(n.text))).toBe(true)
+    // ...with nothing still saying May 12 as though it held...
+    for (const n of notes.filter((x) => MAY12.test(x.text))) expect(n.text).toMatch(/june|drop|dead|no longer|moved|replac|revers|ruled out|at first|first|then|until|later|after|before|can’t|cannot|can't|couldn’t|couldn't|would(n’t|n't)? /i)
+    // ...the venue as the open matter it is, both sides in it...
+    expect(notes.some((n) => /riverside/i.test(n.text) && /mill/i.test(n.text)) || notes.filter((n) => /riverside|mill/i.test(n.text)).length >= 2).toBe(true)
+    expect(notes.some((n) => /finance/i.test(n.text))).toBe(true)
+    // ...and what nobody picked up.
+    expect(notes.some((n) => /press kit/i.test(n.text))).toBe(true)
+    // The ideas (the speaker timeline): who raised what, points put together, fewer than the lines said, from the start of the meeting and from its end.
+    expect(r.ideas.length).toBeGreaterThanOrEqual(8)
+    expect(r.ideas.length).toBeLessThanOrEqual(Math.round(SAID.length * 0.65))
     expect(r.ideas.some((i) => i.at < 5 * 60_000)).toBe(true)
     expect(r.ideas.some((i) => i.at > 18 * 60_000)).toBe(true)
   }, 900_000)

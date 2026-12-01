@@ -28,7 +28,7 @@ const send = (res: ServerResponse, status: number, body: unknown) => {
 
 const MAX_TOKENS = 32000
 /** The request fields the app sends (and harmless ones like them). */
-const FIELDS = new Set(['model', 'messages', 'tools', 'tool_choice', 'stream', 'stream_options', 'max_tokens', 'max_completion_tokens', 'temperature', 'top_p', 'stop', 'seed'])
+const FIELDS = new Set(['model', 'messages', 'tools', 'tool_choice', 'stream', 'stream_options', 'max_tokens', 'max_completion_tokens', 'temperature', 'top_p', 'stop', 'seed', 'chat_template_kwargs'])
 
 export interface OpenAiProxyOptions {
   /** The API's base, ending in /v1 (OPENAI_BASE_URL). */
@@ -55,6 +55,13 @@ export function checkChatRequest(body: unknown, models: string[]): string | null
   }
   if (b.tools !== undefined && (!Array.isArray(b.tools) || b.tools.some((t) => !t || typeof t !== 'object' || (t as { type?: unknown }).type !== 'function')))
     return 'Only function tools are passed on'
+  // Of what a model's template can be told, only whether to think first (the app turns that off
+  // when a model spent its whole answer thinking). Nothing else reaches the template.
+  const kw = (body as { chat_template_kwargs?: unknown }).chat_template_kwargs
+  if (kw !== undefined) {
+    const keys = kw && typeof kw === 'object' && !Array.isArray(kw) ? Object.keys(kw) : null
+    if (!keys || keys.some((k) => k !== 'enable_thinking') || typeof (kw as { enable_thinking?: unknown }).enable_thinking !== 'boolean') return 'Only chat_template_kwargs.enable_thinking (true or false) is passed on'
+  }
   return null
 }
 

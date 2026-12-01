@@ -344,8 +344,14 @@ the notes on the board as the meeting goes.
 - **The review.** Once the frame is made, the assistant reads the whole
   transcript again, in the background (the frame's **Review** button says
   **Reviewing…** meanwhile), and writes the meeting down once: who really
-  spoke, every complete idea (with when, who, what it's about and how much it
-  matters), and what the meeting came to. Every view in the frame is made
+  spoke; the points people made (with when each was first raised, whose it
+  is, what it's about and how much it matters), put together from what was
+  said about them rather than a line for each remark; the meeting's **notes**,
+  which say subject by subject how things stood when it ended (what was
+  decided and why, each side's position where people disagreed, what's still
+  open and what it waits on, with anything overturned along the way only as
+  part of what replaced it); and what the meeting came to. The notes taken
+  while the meeting went on are a working copy: these are the ones kept. Every view in the frame is made
   from that one record, so they agree:
   - **Overview:** a note that opens with a **summary**, a few sentences
     making sense of the whole meeting for someone who wasn't there (what it
@@ -355,10 +361,12 @@ the notes on the board as the meeting goes.
     it) and due date, blockers and open questions;
   - the **Decisions and actions** table and the **Actions** board, from the
     same outcomes;
-  - the **mind map**, rebuilt from the complete ideas, grouped by concept
+  - the **mind map**, made from those notes (it replaces the one made as
+    the meeting went), grouped by concept
     and topic, reading left to right like an outline (fold a branch with its
     − button, or /);
-  - the **speaker timeline**.
+  - the **speaker timeline**, made from the points people made: who raised
+    what, and when, including what was later overturned.
 
   The frame is named for what the meeting was about and laid out: the
   overview, transcript, decisions and actions along the top, then the
@@ -372,10 +380,11 @@ the notes on the board as the meeting goes.
   most capable model you have even when the notes during the meeting run on a
   fast one. When the server offers more than one choice, the assistant's
   settings have **Review meetings with**: pick another of the server's models
-  or agents there, and only reviews go to it. A long meeting's review that
-  runs past the model's answer limit is carried on from where it stopped,
-  rather than losing the end of the meeting; if it still can't finish, the
-  status says so.
+  or agents there, and only reviews go to it. A review gets all the room the
+  model's server has, and one that still runs out is carried on from where it
+  stopped, rather than losing the end of the meeting; if it can't finish, the
+  status says so (see [models that think before they
+  answer](#models-that-think-before-they-answer)).
 - **Detail.** The frame's **Detail** menu shows the mind map and the speaker
   timeline at **Important** (only what matters most), **Normal** or
   **Verbose** (every idea). A long meeting starts at Important. The
@@ -731,6 +740,30 @@ missing from its model server, the settings say so (with **Check again**)
 rather than showing an empty setup, and nothing is changed. If the server
 offers something else meanwhile, that answers, the panel says which choice of
 yours is missing, and yours is used again by itself when it's back.
+
+### Models that think before they answer
+
+A model served with its thinking on spends part of each answer thinking, and
+that counts against the answer's limit. Two things keep it from ending up
+with nothing:
+
+- **A meeting's review gets all the room the model server has.** Other turns
+  are held to about 8,000 tokens (which stops a model that's lost its way);
+  the review is sent with no limit, so the server allows whatever is left of
+  the model's context after the transcript.
+- **A model that wrote nothing is asked once more with its thinking off**
+  (`chat_template_kwargs: {"enable_thinking": false}`, which vLLM passes to
+  the model's chat template; Qwen3 and others go by it). This is for any
+  turn, not only the review. A server that doesn't take that setting leaves
+  the first reply standing, and the status says the model used all its room
+  thinking.
+
+If the review still can't finish, the model's context is too short for the
+meeting: serve it with a longer one, or turn its thinking off or limit it on
+the model server (for vLLM, `--default-chat-template-kwargs
+'{"enable_thinking": false}'`). Thinking is read from the server's
+`reasoning` (or `reasoning_content`) and from `<think>…</think>` in the
+words, and is never shown or kept as part of an answer.
 
 ### Models without tool calling
 

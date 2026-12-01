@@ -51,10 +51,25 @@ describe('the agenda and the ideas to bring up, as the assistant is asked for th
 
 describe('the review of a meeting, as the assistant is asked for it', () => {
   it('asks for the form the review is read in', () => {
-    for (const part of ['Title:', 'Speakers:', 'Outcomes:', 'Ideas:', 'Summary:', 'Voice 2 = Sam', '12:30 = Brian', '| 1 |']) expect(MEETING_REVIEW).toContain(part)
+    for (const part of ['Title:', 'Speakers:', 'Outcomes:', 'Ideas:', 'Notes:', 'Summary:', 'Voice 2 = Sam', '12:30 = Brian', '| 1 |']) expect(MEETING_REVIEW).toContain(part)
     // Proposals are kept apart from what was agreed, and only what's clear names a voice.
     expect(MEETING_REVIEW).toContain('a Decision is only what was agreed')
     expect(MEETING_REVIEW).toContain('never guess')
+    // Each section has one job. The ideas are who raised what, when: points put together, and history left as it was.
+    expect(MEETING_REVIEW).toContain('who brought what to the meeting, for its timeline')
+    expect(MEETING_REVIEW).toContain('Put together what belongs together')
+    expect(MEETING_REVIEW).toContain('far fewer ideas than lines said')
+    expect(MEETING_REVIEW).toContain('stays as it was made')
+    expect(MEETING_REVIEW).not.toContain('every complete idea people put forward')
+    // The notes are how things stood at the end, by subject: the mind map is made from them.
+    expect(MEETING_REVIEW).toContain('as things stood when it ended')
+    expect(MEETING_REVIEW).toContain('Go subject by subject, not through the meeting in order')
+    expect(MEETING_REVIEW).toContain('appears only inside the note on what replaced it')
+    expect(MEETING_REVIEW).toContain('no note contradicts another')
+    // The figures the notes rest on are kept, as notes that show at the fullest detail.
+    expect(MEETING_REVIEW).toContain('no number, name or date a reader would need is lost')
+    expect(MEETING_REVIEW.indexOf('\nNotes:\n')).toBeGreaterThan(MEETING_REVIEW.indexOf('\nIdeas:\n'))
+    expect(MEETING_REVIEW.indexOf('\nSummary:\n')).toBeGreaterThan(MEETING_REVIEW.indexOf('\nNotes:\n'))
     // The summary makes sense of the whole meeting, and isn't the lists over again.
     expect(MEETING_REVIEW).toContain('for someone who wasn\'t there')
     expect(MEETING_REVIEW).toContain('its start as much as its end')
@@ -71,6 +86,7 @@ describe('the review of a meeting, as the assistant is asked for it', () => {
     expect(r.lineWho).toEqual([{ at: 750_000, who: 'Brian' }])
     expect(r.outcomes.map((o) => o.kind)).toEqual(['update', 'decision', 'proposal', 'action', 'blocker', 'question'])
     expect(r.ideas).toEqual([{ at: 245_000, who: 'Brian', path: ['Launch', 'Venue'], weight: 1, text: 'Three venues downtown are all under budget' }])
+    expect(r.notes).toEqual([{ at: 980_000, who: 'Sam', path: ['Launch', 'Date'], weight: 1, text: 'The launch moved from May 12 to June 2, because invitations couldn\'t go out in time' }])
     expect(r.summary).toBe('three to six sentences making sense of the meeting for someone who wasn\'t there')
   })
 })

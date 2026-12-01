@@ -38,6 +38,13 @@ describe('the OpenAI-compatible proxy', () => {
     expect(checkChatRequest({ ...ok, max_tokens: 64000 }, [])).toMatch(/max_tokens/)
     expect(checkChatRequest({ ...ok, tools: [{ type: 'web_search' }] }, [])).toMatch(/function tools/)
     expect(checkChatRequest({ ...ok, n: 5 }, [])).toMatch(/doesn't pass on "n"/)
+    // No limit on the answer is fine: the model server allows what it has room for.
+    const { max_tokens: _limit, ...whole } = ok
+    expect(checkChatRequest(whole, ['qwen3'])).toBeNull()
+    // A model can be told not to think first, and nothing else about its template.
+    expect(checkChatRequest({ ...ok, chat_template_kwargs: { enable_thinking: false } }, ['qwen3'])).toBeNull()
+    expect(checkChatRequest({ ...ok, chat_template_kwargs: { enable_thinking: true } }, ['qwen3'])).toBeNull()
+    for (const kw of [{ enable_thinking: 'no' }, { enable_thinking: false, system: 'x' }, { add_generation_prompt: false }, [], 'off', null]) expect(checkChatRequest({ ...ok, chat_template_kwargs: kw }, ['qwen3'])).toMatch(/enable_thinking/)
   })
 
   it('passes a request on with the server’s key, and refuses without the password', async () => {

@@ -20,14 +20,21 @@ export async function askWhole(backend: Backend, system: string, question: strin
   const messages: Message[] = [words(question)]
   const parts: string[] = []
   for (let go = 0; ; go++) {
-    const reply = await backend.turn({ system, messages, tools: [] }, () => {}, signal)
+    // An answer that has to be whole gets all the room the model's server has.
+    const reply = await backend.turn({ system, messages, tools: [], room: 'most' }, () => {}, signal)
     const text = reply.content
       .flatMap((b) => (b.type === 'text' ? [b.text] : []))
       .join('\n')
       .trim()
     if (reply.stop !== 'max_tokens') return { text: [...parts, text].join('\n').trim(), cut: false }
-    // All its room went before it wrote a word (a model that thinks first): asking again would go the same way.
-    if (!text && !parts.length) throw new Error('the model ran out of room before it wrote anything: one that thinks before it answers needs a larger answer limit, or its thinking turned off')
+    // All its room went before it wrote a word, and (a model server having been asked again without
+    // thinking, see OpenAiBackend) asking once more would go the same way.
+    if (!text && !parts.length)
+      throw new Error(
+        reply.thought
+          ? 'the model used all the room its server gives it thinking, and wrote nothing. Its server needs a longer context for a meeting this long, or its thinking turned off or limited there'
+          : 'the model ran out of room before it wrote anything: its server allows too short an answer for a meeting this long',
+      )
     if (go >= CARRY_ON || !text) return { text: [...parts, text].join('\n').trim(), cut: true }
     // The last line may be half written: it's written again, whole.
     const lines = text.split('\n')

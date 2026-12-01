@@ -46,7 +46,13 @@ export interface Review {
   title?: string
   /** The meeting made sense of, in a few sentences, for someone who wasn't there. */
   summary?: string
+  /** Who raised what, and when: the points people made, in the order they were first raised (the speaker timeline). */
   ideas: Idea[]
+  /**
+   * What the meeting amounts to, by subject, as things stood when it ended: the mind map is made
+   * from these. (Reviews from before there were notes have none, and their map is made from the ideas.)
+   */
+  notes?: Idea[]
   outcomes: Outcome[]
   /** People found to be someone else: a voice named from what was said ("Voice 2" is "Sam"). */
   renames: { from: string; to: string }[]
@@ -56,6 +62,8 @@ export interface Review {
 
 /** The longest a summary is kept (a few sentences come to far less). */
 const SUMMARY_MAX = 1500
+/** The longest a note is kept: a sentence or two. */
+const NOTE_MAX = 500
 
 const KINDS: [RegExp, OutcomeKind][] = [
   [/^(updates?|news|status|progress)$/i, 'update'],
@@ -111,8 +119,9 @@ const clean = (s: string) =>
  */
 export function parseReview(text: string): Review {
   const out: Review = { ideas: [], outcomes: [], renames: [], lineWho: [] }
-  let part: 'outcomes' | 'ideas' | 'speakers' | 'summary' | null = null
+  let part: 'outcomes' | 'ideas' | 'notes' | 'speakers' | 'summary' | null = null
   const summary: string[] = []
+  const notes: Idea[] = []
   for (const raw of text.split('\n')) {
     const line = raw.trim()
     if (!line) continue
@@ -128,10 +137,10 @@ export function parseReview(text: string): Review {
       if (clean(sum[1])) summary.push(clean(sum[1]))
       continue
     }
-    const head = /^[#*_\s]*(outcomes?|results?|ideas?|speakers?|people)\s*[:：]?[*_\s]*$/i.exec(line)
+    const head = /^[#*_\s]*(outcomes?|results?|ideas?|notes?|speakers?|people)\s*[:：]?[*_\s]*$/i.exec(line)
     if (head) {
       const h = head[1].toLowerCase()
-      part = h.startsWith('outcome') || h.startsWith('result') ? 'outcomes' : h.startsWith('idea') ? 'ideas' : 'speakers'
+      part = h.startsWith('outcome') || h.startsWith('result') ? 'outcomes' : h.startsWith('idea') ? 'ideas' : h.startsWith('note') ? 'notes' : 'speakers'
       continue
     }
     if (part === 'summary') {
@@ -139,7 +148,10 @@ export function parseReview(text: string): Review {
       if (said) summary.push(said)
       continue
     }
-    const item = /^(?:[-*•]|\d+[.)])\s+(.+)$/.exec(line)?.[1]
+    // A line of a list. Some models leave the dash off: then a line that reads as one of its section's is taken as one.
+    const item =
+      /^(?:[-*•]|\d+[.)])\s+(.+)$/.exec(line)?.[1] ??
+      ((part === 'ideas' || part === 'notes') && /^\[?\d{1,3}:\d{2}/.test(line) && line.split('|').length >= 5 ? line : part === 'outcomes' && /^[A-Za-z ]{3,20}\s*[:：]\s*\S/.test(line) ? line : undefined)
     if (!item || !part) continue
     if (part === 'outcomes') {
       const m = /^([A-Za-z ]{3,20})\s*[:：]\s*(.+)$/.exec(item)
@@ -151,7 +163,7 @@ export function parseReview(text: string): Review {
       const w = person(who)
       const due = clean(when ?? '')
       out.outcomes.push({ kind, text: t.slice(0, 300), ...(w ? { who: w } : {}), ...(due && !/^(-|–|—|none|n\/a|\?)$/i.test(due) ? { when: due.slice(0, 40) } : {}) })
-    } else if (part === 'ideas') {
+    } else if (part === 'ideas' || part === 'notes') {
       const cells = item.split('|').map((s) => s.trim())
       if (cells.length < 5) continue
       const at = readClock(cells[0])
@@ -164,7 +176,10 @@ export function parseReview(text: string): Review {
         .filter(Boolean)
         .slice(0, 3)
       const who = person(cells[1])
-      out.ideas.push({ at, ...(who ? { who } : {}), path: path.length ? path : ['Other'], text: t.slice(0, 300), weight: w === 1 || w === 3 ? w : 2 })
+      // A note runs to a sentence or two; an idea is one point.
+      const one: Idea = { at, ...(who ? { who } : {}), path: path.length ? path : ['Other'], text: t.slice(0, part === 'notes' ? NOTE_MAX : 300), weight: w === 1 || w === 3 ? w : 2 }
+      if (part === 'notes') notes.push(one)
+      else out.ideas.push(one)
     } else {
       const m = /^(.+?)\s*(?:=|→|->|is)\s*(.+)$/.exec(item)
       if (!m) continue
@@ -177,6 +192,8 @@ export function parseReview(text: string): Review {
     }
   }
   out.ideas.sort((a, b) => a.at - b.at)
+  // The notes stay in the order written: subject by subject, not by when.
+  if (notes.length) out.notes = notes
   const whole = summary.join(' ').slice(0, SUMMARY_MAX).trim()
   if (whole) out.summary = whole
   return out
@@ -186,16 +203,27 @@ export function parseReview(text: string): Review {
 export const ideasAt = (r: Review, detail: Detail) => r.ideas.filter((i) => i.weight <= detail)
 
 /**
+ * What the mind map shows at a level of detail: the meeting's notes (how things stood at the end,
+ * by subject) or, for a review that has none, its ideas. A level that would leave notes out
+ * altogether shows them all: a map of nothing helps nobody.
+ */
+export function mapNotes(r: Review, detail: Detail): Idea[] {
+  if (!r.notes?.length) return ideasAt(r, detail)
+  const shown = r.notes.filter((i) => i.weight <= detail)
+  return shown.length ? shown : r.notes
+}
+
+/**
  * The mind map of a meeting at a level of detail: its subject in the middle, a branch for each
- * concept, topics within them, and the ideas under those, in the order they were said. `order`
- * gives the idea each node stands for (null for the subject and the groups), in the order the map's
- * nodes are made.
+ * concept, topics within them, and under those the meeting's notes (or its ideas, when it has no
+ * notes), in the order written. `order` gives the note each node stands for (null for the subject
+ * and the groups), in the order the map's nodes are made.
  */
 export function mapTree(r: Review, detail: Detail, subject: string): { tree: OutlineNode; order: (Idea | null)[] } {
   const root: OutlineNode = { text: subject, children: [] }
   const groups = new Map<string, OutlineNode>()
   const ideaOf = new Map<OutlineNode, Idea>()
-  for (const idea of ideasAt(r, detail)) {
+  for (const idea of mapNotes(r, detail)) {
     let at = root
     let key = ''
     for (const name of idea.path) {
@@ -394,6 +422,7 @@ export function renameInReview(r: Review, from: string, to: string): Review {
     ...r,
     ...(r.summary ? { summary: swapName(r.summary, from, to) } : {}),
     ideas: r.ideas.map((i) => ({ ...i, who: same(i.who), text: swapName(i.text, from, to) })),
+    ...(r.notes ? { notes: r.notes.map((i) => ({ ...i, who: same(i.who), text: swapName(i.text, from, to) })) } : {}),
     outcomes: r.outcomes.map((o) => ({ ...o, who: same(o.who), text: swapName(o.text, from, to) })),
   }
 }
@@ -461,15 +490,20 @@ export function cleanReview(raw: unknown): Review | null {
   const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object').slice(0, 2000) : [])
   const time = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.min(v, 1e9) : null)
   const kinds = new Set(Object.keys(OUTCOME_NAMES))
-  const ideas: Idea[] = []
-  for (const i of list(r.ideas)) {
-    const at = time(i.at)
-    const text = str(i.text, 300)
-    if (at === null || !text) continue
-    const path = Array.isArray(i.path) ? i.path.map((p) => str(p, 80)).filter((p): p is string => !!p).slice(0, 3) : []
-    const who = str(i.who, 60)
-    ideas.push({ at, text, path: path.length ? path : ['Other'], weight: i.weight === 1 || i.weight === 3 ? i.weight : 2, ...(who ? { who } : {}) })
+  const read = (given: unknown, max: number): Idea[] => {
+    const out: Idea[] = []
+    for (const i of list(given)) {
+      const at = time(i.at)
+      const text = str(i.text, max)
+      if (at === null || !text) continue
+      const path = Array.isArray(i.path) ? i.path.map((p) => str(p, 80)).filter((p): p is string => !!p).slice(0, 3) : []
+      const who = str(i.who, 60)
+      out.push({ at, text, path: path.length ? path : ['Other'], weight: i.weight === 1 || i.weight === 3 ? i.weight : 2, ...(who ? { who } : {}) })
+    }
+    return out
   }
+  const ideas = read(r.ideas, 300)
+  const notes = read(r.notes, NOTE_MAX)
   const outcomes: Outcome[] = []
   for (const o of list(r.outcomes)) {
     const text = str(o.text, 300)
@@ -480,7 +514,7 @@ export function cleanReview(raw: unknown): Review | null {
   }
   const title = str(r.title, 80)
   const summary = str(r.summary, SUMMARY_MAX)
-  return { ...(title ? { title } : {}), ...(summary ? { summary } : {}), ideas, outcomes, renames: [], lineWho: [] }
+  return { ...(title ? { title } : {}), ...(summary ? { summary } : {}), ideas, ...(notes.length ? { notes } : {}), outcomes, renames: [], lineWho: [] }
 }
 
 /** "Voice 2" or the call as a whole: a voice not yet known by name. */

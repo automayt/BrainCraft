@@ -157,8 +157,9 @@ export function polishMeeting(board: Board, o: Polish, measure: Measure): { boar
     }
   }
 
-  // The mind map: concepts, topics within them, and the complete ideas, at this level of detail.
-  if (o.picks.notes && wants('map') && o.review.ideas.length) {
+  // The mind map: concepts, topics within them, and the meeting's notes (how things stood at the
+  // end; its ideas when it has no notes), at this level of detail.
+  if (o.picks.notes && wants('map') && (o.review.notes?.length || o.review.ideas.length)) {
     const tagged = ofView('map').filter((i) => i.parent === undefined)
     const live = tagged.length ? [] : members().filter((i) => i.kind === 'mind' && i.parent === undefined && !i.meeting?.view)
     const old = [...tagged, ...live]
