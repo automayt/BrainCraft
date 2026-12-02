@@ -186,6 +186,171 @@ describe('a meeting’s views, made from its review', () => {
   })
 })
 
+describe('a meeting reviewed again, once its frame is laid out', () => {
+  /** A review of a much longer meeting: more of everything, so every view comes out bigger. */
+  const longer = (n: number) =>
+    parseReview(
+      [
+        'Title: Q3 launch planning',
+        'Outcomes:',
+        ...Array.from({ length: n }, (_, k) => `- Decision: Decision ${k + 1} about the launch, written out at enough length that its row is a tall one`),
+        ...Array.from({ length: n }, (_, k) => `- Action: Action ${k + 1} for the launch | ${k % 2 ? 'Brian' : 'Sam'} | 2026-11-${10 + k}`),
+        'Ideas:',
+        ...Array.from({ length: n * 3 }, (_, k) => `- ${k}:${String((k * 7) % 60).padStart(2, '0')} | ${['Sam', 'Brian', 'Jo', 'Priya'][k % 4]} | ${['Launch', 'Budget', 'Venue', 'People'][k % 4]} > Part ${k % 3} | ${1 + (k % 3)} | Idea ${k + 1}, said at enough length that it takes up some room wherever it is put`),
+        'Summary:',
+        Array.from({ length: n }, (_, k) => `Sentence ${k + 1} of a long summary of everything the meeting came to.`).join(' '),
+      ].join('\n'),
+    )
+  type Box = { x: number; y: number; w: number; h: number }
+  /** Where each view is, and each other thing the frame holds (a mind map as one), wherever it has got to. */
+  const boxes = (b: Board, frame: Id) => {
+    const sets = new Map<string, Set<Id>>()
+    for (const i of b.items) {
+      if (i.id === frame) continue
+      const root = i.kind === 'mind' ? (B.rootOf(b, i.id) ?? i) : i
+      const view = root.meeting?.view
+      const key = view && view !== 'made' ? view : `${i.kind} ${root.id}`
+      sets.set(key, (sets.get(key) ?? new Set<Id>()).add(i.id))
+    }
+    const box = (ids: Set<Id>): Box => {
+      const r = B.bounds(b, ids)!
+      return { x: r.x, y: r.y, w: r.w, h: r.h }
+    }
+    return new Map<string, Box>([...sets].map(([k, ids]) => [k, box(ids)] as const).sort(([p], [q]) => (p < q ? -1 : 1)))
+  }
+  const over = (b: Board, frame: Id) => {
+    const all = [...boxes(b, frame)]
+    return all.flatMap(([p, r], k) => all.slice(k + 1).flatMap(([q, s]) => (r.x < s.x + s.w && s.x < r.x + r.w && r.y < s.y + s.h && s.y < r.y + r.h ? [`${p} over ${q}`] : [])))
+  }
+  const outside = (b: Board, frame: Id) => {
+    const f = B.getItem(b, frame)!
+    return [...boxes(b, frame)].flatMap(([k, r]) => (r.x >= f.x && r.y >= f.y && r.x + r.w <= f.x + f.w && r.y + r.h <= f.y + f.h ? [] : [k]))
+  }
+  const corner = (b: Board, frame: Id, view: string) => {
+    const r = boxes(b, frame).get(view)!
+    return [r.x, r.y]
+  }
+
+  it('makes room for views that come out bigger: none lies over another, and the frame holds them all', () => {
+    const { b, frame } = meeting()
+    const once = polish(b, frame).board
+    expect(over(once, frame)).toEqual([])
+    expect(outside(once, frame)).toEqual([])
+    const twice = polish(once, frame, { arrange: false, review: longer(8), length: 1_800_000 }).board
+    // It did come out bigger (all but the Actions board, which keeps its size and scrolls).
+    const was = boxes(once, frame)
+    const now = boxes(twice, frame)
+    for (const v of ['overview', 'outcomes', 'timeline', 'map']) expect(now.get(v)!.w * now.get(v)!.h, v).toBeGreaterThan(was.get(v)!.w * was.get(v)!.h)
+    expect(over(twice, frame)).toEqual([])
+    expect(outside(twice, frame)).toEqual([])
+    // What nothing grew into is where it was: the overview at the top left, and each row's left edge.
+    expect(corner(twice, frame, 'overview')).toEqual(corner(once, frame, 'overview'))
+    expect(corner(twice, frame, 'timeline')[0]).toBe(corner(once, frame, 'timeline')[0])
+    expect(corner(twice, frame, 'map')[0]).toBe(corner(once, frame, 'map')[0])
+    // And things keep their order: the timeline under the top row, the mind map under the timeline.
+    expect(now.get('timeline')!.y).toBeGreaterThanOrEqual(now.get('overview')!.y + now.get('overview')!.h)
+    expect(now.get('map')!.y).toBeGreaterThanOrEqual(now.get('timeline')!.y + now.get('timeline')!.h)
+  })
+
+  it('moves nothing when the review comes out the same, wherever things have been put since', () => {
+    const { b, frame } = meeting()
+    let once = polish(b, frame).board
+    // The mind map dragged somewhere of its own, and a note added beside it.
+    const map = new Set(once.items.filter((i) => i.meeting?.view === 'map').map((i) => i.id))
+    const f = B.getItem(once, frame)!
+    once = B.translate(once, map, 900, 40)
+    const noted = applyOps(once, [{ op: 'createNote', text: 'Ask Jo about this', color: 'yellow', at: { x: f.x + f.w - 300, y: f.y + f.h - 300 } }], ctx)
+    // The note joined to the overview and to the map's subject by connectors: each still its own thing.
+    const overview = once.items.find((i) => i.meeting?.view === 'overview')!.id
+    const subject = once.items.find((i) => i.meeting?.view === 'map' && i.parent === undefined)!.id
+    once = applyOps(noted.board, [{ op: 'connect', from: noted.results[0].id!, to: overview }, { op: 'connect', from: noted.results[0].id!, to: subject }], ctx).board
+    const twice = polish(once, frame, { arrange: false }).board
+    expect([...boxes(twice, frame)]).toEqual([...boxes(once, frame)])
+    expect(B.getItem(twice, frame)).toMatchObject({ x: f.x, y: f.y, w: f.w, h: f.h })
+  })
+
+  it('makes the mind map again from the corner it had, not from its middle', () => {
+    const { b, frame } = meeting()
+    const once = polish(b, frame).board
+    const twice = polish(once, frame, { arrange: false, review: longer(8), length: 1_800_000, only: ['map'] }).board
+    // Taller than it was, and all of that below where it began.
+    expect(boxes(twice, frame).get('map')!.h).toBeGreaterThan(boxes(once, frame).get('map')!.h)
+    expect(corner(twice, frame, 'map')).toEqual(corner(once, frame, 'map'))
+  })
+
+  it('puts views made for the first time in a row under what was there', () => {
+    const { b, frame } = meeting()
+    // A first review with nothing decided: no decisions table of its own, no Actions board.
+    const once = polish(b, frame, { review: { ...review, outcomes: [] } }).board
+    expect(views(once, frame).outcomes).toBeUndefined()
+    expect(views(once, frame).actions).toBeUndefined()
+    const lowest = Math.max(...[...boxes(once, frame).values()].map((r) => r.y + r.h))
+    const twice = polish(once, frame, { arrange: false }).board
+    const now = boxes(twice, frame)
+    expect(now.get('outcomes')!.y).toBeGreaterThan(lowest)
+    expect(now.get('actions')!.y).toBe(now.get('outcomes')!.y)
+    expect(over(twice, frame)).toEqual([])
+    expect(outside(twice, frame)).toEqual([])
+  })
+
+  it('moves what a bigger view would cover, and leaves what is locked', () => {
+    const { b, frame } = meeting()
+    let once = polish(b, frame).board
+    const at = boxes(once, frame).get('outcomes')!
+    // Notes just under the decisions table: one free with another under it, one locked, and one
+    // laid over the table's bottom edge on purpose.
+    const added = applyOps(
+      once,
+      [
+        { op: 'createNote', text: 'Mine, to move', color: 'yellow', w: 120, h: 80, at: { x: at.x + 20, y: at.y + at.h + 10 } },
+        { op: 'createNote', text: 'Mine, under it', color: 'yellow', w: 120, h: 80, at: { x: at.x + 20, y: at.y + at.h + 10 + 80 + 10 } },
+        { op: 'createNote', text: 'Mine, locked', color: 'pink', w: 120, h: 80, at: { x: at.x + at.w / 2 - 60, y: at.y + at.h + 10 } },
+        { op: 'createNote', text: 'Mine, laid over it', color: 'green', w: 120, h: 80, at: { x: at.x + at.w - 140, y: at.y + at.h - 30 } },
+      ],
+      ctx,
+    )
+    const [free, under, locked, laid] = added.results.map((r) => r.id!)
+    once = B.updateItem(added.board, locked, (i) => ({ ...i, locked: true }))
+    const where = (bb: Board, id: Id) => [B.getItem(bb, id)!.x, B.getItem(bb, id)!.y]
+    const twice = polish(once, frame, { arrange: false, review: longer(8), length: 1_800_000 }).board
+    const table = boxes(twice, frame).get('outcomes')!
+    expect(table.h).toBeGreaterThan(at.h + 200)
+    // The free one is under the table still, by as much as it was, and the one under that under it.
+    expect(where(twice, free)).toEqual([at.x + 20, table.y + table.h + 10])
+    expect(where(twice, under)).toEqual([at.x + 20, table.y + table.h + 10 + 80 + 10])
+    // The locked one hasn't moved, nor the one that was over the table already.
+    expect(where(twice, locked)).toEqual(where(once, locked))
+    expect(where(twice, laid)).toEqual(where(once, laid))
+  })
+})
+
+describe('what a bigger view moves out of its way', () => {
+  it('moves a flowchart as one thing, though only its first step was in the way', () => {
+    const picks = { ...ALL_PICKS, kanban: false }
+    const { b, frame } = meeting()
+    let once = polish(b, frame, { picks }).board
+    const table = inFrame(once, frame).find((i) => i.meeting?.view === 'outcomes')!
+    // Its first step under the table's right-hand end, the rest off to the right of it.
+    const drawn = applyOps(once, [{ op: 'createFlowchart', mermaid: 'flowchart LR\n  A[One] --> B[Two] --> C[Three]', at: { x: table.x + table.w - 60, y: table.y + table.h + 10 } }], ctx)
+    // (The frame pulled out wide enough to hold it all.)
+    once = B.updateItem(drawn.board, frame, (f) => ({ ...f, w: f.w + 2000 }))
+    const steps = once.items.filter((i) => ['One', 'Two', 'Three'].includes(i.text)).map((i) => i.id)
+    expect(steps).toHaveLength(3)
+    expect(steps.every((id) => inFrame(once, frame).some((i) => i.id === id))).toBe(true)
+    const beyond = steps.filter((id) => B.getItem(once, id)!.x >= table.x + table.w)
+    expect(beyond.length).toBeGreaterThan(0)
+    const more = parseReview(['Title: Q3 launch planning', 'Outcomes:', ...Array.from({ length: 12 }, (_, k) => `- Decision: Decision ${k + 1} about the launch`), 'Ideas:', '- 0:45 | Sam | Launch > Venue | 1 | Three venues downtown are all under budget'].join('\n'))
+    const twice = polish(once, frame, { picks, arrange: false, review: more }).board
+    const grown = B.getItem(twice, table.id)!
+    expect(grown.h).toBeGreaterThan(table.h + 100)
+    const moved = steps.map((id) => [B.getItem(twice, id)!.x - B.getItem(once, id)!.x, B.getItem(twice, id)!.y - B.getItem(once, id)!.y])
+    // All three went down by the same amount, clear of the table, and none sideways.
+    expect(moved[0][1]).toBeGreaterThan(100)
+    expect(moved).toEqual(steps.map(() => [0, moved[0][1]]))
+    expect(Math.min(...steps.map((id) => B.getItem(twice, id)!.y))).toBe(grown.y + grown.h + 10)
+  })
+})
+
 describe('one correction for a whole meeting', () => {
   it('changes a name on everything in the frame, and what was untouched still counts as untouched', () => {
     const { b, frame } = meeting()

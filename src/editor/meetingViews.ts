@@ -81,6 +81,8 @@ export function polishMeeting(board: Board, o: Polish, measure: Measure): { boar
   const wants = (v: MeetingView) => !o.only || o.only.includes(v)
   const edited = (i: Item) => handEdited(i) || !!o.touched?.has(i.id)
   const members = () => inFrame(b, o.frame)
+  // Where everything was, for a frame already laid out: only what has to move then does.
+  const was = o.arrange ? null : boxesOf(b, members())
   const ofView = (v: MeetingView) => members().filter((i) => i.meeting?.view === v)
   /** Where something new goes before it's laid out: under what's in the frame. */
   const below = (): { x: number; y: number } => {
@@ -189,6 +191,10 @@ export function polishMeeting(board: Board, o: Polish, measure: Measure): { boar
         const moved = B.getItem(b, root)!
         if (moved.x !== at.x || moved.y !== at.y) b = B.translate(b, B.subtree(b, root), at.x - moved.x, at.y - moved.y)
         b = layoutAll(b, measure)
+        // Made again, it keeps the corner the old one had and grows down and to the right from
+        // there (its subject sits half way down it, so placed by that it would grow upwards too).
+        const now = box && B.bounds(b, B.subtree(b, root))
+        if (box && now) b = B.translate(b, B.subtree(b, root), box.x - now.x, box.y - now.y)
       }
       ids.forEach((id, k) => {
         const idea = order[k]
@@ -228,9 +234,10 @@ export function polishMeeting(board: Board, o: Polish, measure: Measure): { boar
     b = B.updateItem(b, transcript.id, (i) => tag({ ...i, text: i.text.replace(/^Transcript: [^\n]*/, `Transcript: ${o.title}`), ...(o.transcript ? { description: o.transcript } : {}) }, 'transcript'))
 
   b = layoutAll(b, measure)
-  // What was made goes in the frame (it was put just under it), and the first time it's all laid out.
+  // What was made goes in the frame (it was put just under it). The first time it's all laid out;
+  // after that things stay where they've been put, and only make room for what came out bigger.
   b = growFrame(b, o.frame, made)
-  if (o.arrange) b = arrange(b, o.frame, views)
+  b = was ? settle(b, o.frame, was, views) : arrange(b, o.frame, views)
   // Everything else the meeting made is fingerprinted too, so later reviews know what's been changed by hand.
   if (o.arrange) for (const i of members()) if (!i.meeting) b = B.updateItem(b, i.id, (x) => (o.touched?.has(x.id) ? x : tag(x, 'made')))
   b = B.updateItem(b, o.frame, (f) => ({ ...f, text: o.title, meeting: { ...f.meeting, detail: o.detail } }))
@@ -312,6 +319,114 @@ export function arrange(b: Board, frame: Id, also: ReadonlySet<Id> = new Set()):
   const all = B.bounds(b, new Set(members.map((i) => i.id)))
   if (!all) return b
   return B.updateItem(b, frame, (x) => ({ ...x, x: all.x - pad, y: all.y - 90, w: all.w + 2 * pad, h: all.h + 90 + pad }))
+}
+
+/** What moves together in a meeting's frame: a view, a mind map, a group, or one object alone. */
+function blockOf(b: Board, i: Item): string {
+  const root = i.kind === 'mind' ? (B.rootOf(b, i.id) ?? i) : i
+  const view = root.meeting?.view
+  if (view && view !== 'made') return `view:${view}`
+  if (i.kind === 'mind') return `mind:${root.id}`
+  return i.group ? `group:${i.group}` : `item:${i.id}`
+}
+
+function blocks(b: Board, items: readonly Item[]): Map<string, Set<Id>> {
+  const key = new Map<Id, string>(items.map((i) => [i.id, blockOf(b, i)]))
+  // What connectors join (a flowchart, say) moves as one thing; a view moves on its own.
+  const lead = new Map<string, string>()
+  const first = (k: string): string => {
+    let at = k
+    while (lead.has(at)) at = lead.get(at)!
+    return at
+  }
+  for (const c of b.connectors) {
+    const p = key.get(c.from)
+    const q = key.get(c.to)
+    if (!p || !q || p.startsWith('view:') || q.startsWith('view:')) continue
+    const [a, z] = [first(p), first(q)].sort()
+    if (a !== z) lead.set(z, a)
+  }
+  const out = new Map<string, Set<Id>>()
+  for (const i of items) {
+    const k = first(key.get(i.id)!)
+    out.set(k, (out.get(k) ?? new Set<Id>()).add(i.id))
+  }
+  return out
+}
+
+/** Where each block is. */
+function boxesOf(b: Board, items: readonly Item[]): Map<string, Rect> {
+  const out = new Map<string, Rect>()
+  for (const [k, ids] of blocks(b, items)) {
+    const r = B.bounds(b, ids)
+    if (r) out.set(k, r)
+  }
+  return out
+}
+
+const hits = (p: Rect, q: Rect) => p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + q.h && q.y < p.y + p.h
+
+/**
+ * After a review of a frame that's already laid out, nothing moves that doesn't have to. A view
+ * that came out bigger moves what lay under it down, or what lay beside it along, far enough to
+ * be clear of it again (and those move what they'd now cover in turn); what it already
+ * overlapped, and what's locked, stays. Views made for the first time go in a row under all of
+ * that. The frame grows to hold it all. `was`: where each block was before the review; `also`: objects that
+ * belong in the frame wherever they are now.
+ */
+function settle(b: Board, frame: Id, was: ReadonlyMap<string, Rect>, also: ReadonlySet<Id>): Board {
+  const f = B.getItem(b, frame)
+  if (!f) return b
+  const inside = inFrame(b, frame)
+  const sets = blocks(b, [...inside, ...b.items.filter((i) => also.has(i.id) && !inside.includes(i))])
+  const box = (k: string) => B.bounds(b, sets.get(k)!)
+  const keys = [...sets.keys()].filter((k) => box(k))
+  const pad = 60
+  const gap = 70
+  // Whatever grew makes room for itself among what was there, and so does whatever it moves.
+  const old = keys.filter((k) => was.has(k))
+  const differs = (p: Rect, q: Rect) => Math.abs(p.x - q.x) + Math.abs(p.y - q.y) + Math.abs(p.w - q.w) + Math.abs(p.h - q.h) > 0.5
+  const fixed = (k: string) => [...sets.get(k)!].some((id) => B.getItem(b, id)?.locked)
+  const todo = old.filter((k) => differs(was.get(k)!, box(k)!))
+  for (let turns = old.length * old.length + 8; todo.length && turns > 0; turns--) {
+    const k = todo.shift()!
+    const m = box(k)!
+    const mWas = was.get(k)!
+    for (const other of old) {
+      if (other === k || fixed(other)) continue
+      const r = box(other)!
+      const rWas = was.get(other)!
+      if (!hits(m, r)) continue
+      // Which way it lay from this one before: under it, or beside it on the right (what was
+      // over it already is neither, and stays).
+      const under = rWas.y >= mWas.y + mWas.h - 0.5
+      const beside = rWas.x >= mWas.x + mWas.w - 0.5
+      if (!under && !beside) continue
+      // As far apart as they were, up to the usual space between views.
+      const dy = m.y + m.h + Math.min(gap, Math.max(0, rWas.y - mWas.y - mWas.h)) - r.y
+      const dx = m.x + m.w + Math.min(50, Math.max(0, rWas.x - mWas.x - mWas.w)) - r.x
+      b = under && (!beside || dy <= dx) ? B.translate(b, sets.get(other)!, 0, dy) : B.translate(b, sets.get(other)!, dx, 0)
+      if (!todo.includes(other)) todo.push(other)
+    }
+  }
+  // Views made for the first time: in a row under all of that.
+  const floor = old.length ? Math.max(...old.map((k) => box(k)!.y + box(k)!.h)) + gap : f.y + 90
+  let x = f.x + pad
+  for (const k of keys) {
+    if (was.has(k)) continue
+    const r = box(k)!
+    b = B.translate(b, sets.get(k)!, x - r.x, floor - r.y)
+    x += r.w + 50
+  }
+  const all = B.bounds(b, new Set(keys.flatMap((k) => [...sets.get(k)!])))
+  if (!all) return b
+  // The frame grows on the sides its contents grew past, and is otherwise as it was (something
+  // dragged up against its edge since isn't a reason to resize it).
+  const prior = [...was.values()].reduce<Rect | null>((a, r) => (a ? union(a, r) : r), null)
+  const left = !prior || all.x < prior.x - 0.5 ? Math.min(f.x, all.x - pad) : f.x
+  const right = !prior || all.x + all.w > prior.x + prior.w + 0.5 ? Math.max(f.x + f.w, all.x + all.w + pad) : f.x + f.w
+  const bottom = !prior || all.y + all.h > prior.y + prior.h + 0.5 ? Math.max(f.y + f.h, all.y + all.h + pad) : f.y + f.h
+  return B.updateItem(b, frame, (i) => ({ ...i, x: left, w: right - left, h: bottom - f.y }))
 }
 
 /**

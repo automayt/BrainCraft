@@ -380,6 +380,13 @@ the notes on the board as the meeting goes.
   does it all again, updating the same objects rather than adding copies
   (a meeting reviewed before summaries gets its summary this way).
 
+  Reviewing again leaves everything where you've put it since. Each view is
+  made again from the corner it had; one that comes out bigger moves what lay
+  under it down, or what lay beside it along, just far enough to be clear of
+  it, and the frame grows to hold it. A view made for the first time goes
+  under what was there. What's locked doesn't move, and nor does anything you
+  had already laid over a view.
+
   The review is one question, read once and waited for, so it's worth the
   most capable model you have even when the notes during the meeting run on a
   fast one. When the server offers more than one choice, the assistant's

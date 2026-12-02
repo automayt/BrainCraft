@@ -801,7 +801,7 @@ export function applyOps(board: Board, ops: Op[], ctx: ApplyContext): { board: B
       case 'setKanban': {
         const it = widget(op.id, 'kanban')
         const kanban = kanbanOf(op.columns, it.kanban)
-        b = B.updateItem(b, it.id, (i) => ({ ...i, kanban, w: Math.max(i.w, kanban.columns.length * 272 + 200), ...(op.title !== undefined ? { text: text(op.title, 'title') } : {}) }))
+        b = B.updateItem(b, it.id, (i) => ({ ...i, kanban, w: Math.max(i.w, kanbanWidth(kanban)), ...(op.title !== undefined ? { text: text(op.title, 'title') } : {}) }))
         done({ id: it.id })
         break
       }
