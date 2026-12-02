@@ -69,14 +69,15 @@ const VIEW_NAMES: Record<MeetingView, string> = {
 }
 
 /**
- * Makes or updates a meeting's views from its review. Returns the board and the views left as
- * they were because someone changed them by hand.
+ * Makes or updates a meeting's views from its review. Returns the board, the views made or made
+ * again (`did`), and those left as they were because someone changed them by hand (`kept`).
  */
-export function polishMeeting(board: Board, o: Polish, measure: Measure): { board: Board; kept: string[] } {
+export function polishMeeting(board: Board, o: Polish, measure: Measure): { board: Board; kept: string[]; did: string[] } {
   let b = board
   const frame = B.getItem(b, o.frame)
-  if (!frame) return { board, kept: [] }
+  if (!frame) return { board, kept: [], did: [] }
   const kept: string[] = []
+  const did: string[] = []
   const wants = (v: MeetingView) => !o.only || o.only.includes(v)
   const edited = (i: Item) => handEdited(i) || !!o.touched?.has(i.id)
   const members = () => inFrame(b, o.frame)
@@ -106,12 +107,15 @@ export function polishMeeting(board: Board, o: Polish, measure: Measure): { boar
     const h = Math.min(1600, 80 + text.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 40)), 0) * 32)
     const was = ofView('overview')[0]
     if (was && edited(was)) kept.push(VIEW_NAMES.overview)
-    else if (was) b = B.updateItem(b, was.id, (i) => tag({ ...i, text, h: Math.max(i.h, h) }, 'overview'))
-    else {
+    else if (was) {
+      b = B.updateItem(b, was.id, (i) => tag({ ...i, text, h: Math.max(i.h, h) }, 'overview'))
+      did.push(VIEW_NAMES.overview)
+    } else {
       const [r] = run([{ op: 'createNote', text, color: 'white', w: 560, h, at: below() }])
       if (r?.id !== undefined) {
         retag(r.id, 'overview')
         made.push(r.id)
+        did.push(VIEW_NAMES.overview)
       }
     }
   }
@@ -125,12 +129,14 @@ export function polishMeeting(board: Board, o: Polish, measure: Measure): { boar
     else if (was && rows.length) {
       run([{ op: 'setTable', id: was.id, ...spec }])
       retag(was.id, 'outcomes')
+      did.push(VIEW_NAMES.outcomes)
     }
     else if (!was && rows.length) {
       const [r] = run([{ op: 'createTable', ...spec, at: below() }])
       if (r?.id !== undefined) {
         retag(r.id, 'outcomes')
         made.push(r.id)
+        did.push(VIEW_NAMES.outcomes)
       }
     }
   }
@@ -148,11 +154,13 @@ export function polishMeeting(board: Board, o: Polish, measure: Measure): { boar
       const columns = (names.length ? names : ['To do', 'Doing', 'Done']).map((title, k) => ({ title, cards: cards.filter((c) => (where.get(c.title.toLowerCase()) ?? 0) === k) }))
       run([{ op: 'setKanban', id: was.id, title: 'Actions', columns }])
       retag(was.id, 'actions')
+      did.push(VIEW_NAMES.actions)
     } else if (!was && cards.length) {
       const [r] = run([{ op: 'createKanban', title: 'Actions', columns: [{ title: 'To do', cards }, { title: 'Doing' }, { title: 'Done' }], at: below() }])
       if (r?.id !== undefined) {
         retag(r.id, 'actions')
         made.push(r.id)
+        did.push(VIEW_NAMES.actions)
       }
     }
   }
@@ -188,6 +196,7 @@ export function polishMeeting(board: Board, o: Polish, measure: Measure): { boar
         retag(id, 'map', idea?.at)
       })
       if (!box && r?.id !== undefined) made.push(r.id)
+      if (r?.id !== undefined) did.push(VIEW_NAMES.map)
     }
   }
 
@@ -209,6 +218,7 @@ export function polishMeeting(board: Board, o: Polish, measure: Measure): { boar
         retag(id, 'timeline', p.idea?.at)
         if (!box && p.role === 'title') made.push(id)
       }
+      if (t.parts.length) did.push(VIEW_NAMES.timeline)
     }
   }
 
@@ -224,7 +234,7 @@ export function polishMeeting(board: Board, o: Polish, measure: Measure): { boar
   // Everything else the meeting made is fingerprinted too, so later reviews know what's been changed by hand.
   if (o.arrange) for (const i of members()) if (!i.meeting) b = B.updateItem(b, i.id, (x) => (o.touched?.has(x.id) ? x : tag(x, 'made')))
   b = B.updateItem(b, o.frame, (f) => ({ ...f, text: o.title, meeting: { ...f.meeting, detail: o.detail } }))
-  return { board: b, kept }
+  return { board: b, kept, did }
 }
 
 /** Where an idea came from: who said it, when, and their words. */

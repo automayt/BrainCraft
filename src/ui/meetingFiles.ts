@@ -6,13 +6,13 @@
  */
 
 import type { Editor } from '../editor/Editor'
-import { MEETING_REVIEW } from '../ai/assistant'
+import { MEETING_REVIEW, REVIEW_EXAMPLES } from '../ai/assistant'
 import { withBrief } from '../ai/brief'
 import { askOnce } from '../ai/once'
 import { getFile } from '../model/files'
 import { ALL_PICKS, type MeetingPicks, clock, howLong, joinFragments, transcriptText, unnamedVoice } from '../model/meeting'
 import { type MeetingRecord, readRecord } from '../model/meetingReplay'
-import { type Detail, DETAILS, correctSpeakers, firstDetail, parseReview, peopleOf, renameInReview, unfinished } from '../model/meetingReview'
+import { type Detail, DETAILS, cameBack, correctSpeakers, firstDetail, peopleOf, renameInReview, reviewFrom, unfinished } from '../model/meetingReview'
 import type { Id } from '../model/types'
 import type { Workspace } from '../store/workspace'
 
@@ -112,11 +112,37 @@ export function reviewText(r: MeetingRecord): string {
   return `${head}\n\n${lines.join('\n')}`
 }
 
+/** A few things as words: "the overview", "the overview and the mind map", "the overview, the mind map and the transcript". */
+const listed = (names: readonly string[]) => (names.length > 2 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names.join(' and '))
+
+/**
+ * What a finished review did, in words: what it made or made again, and what it left because
+ * someone had changed it by hand. A review takes minutes and is waited for elsewhere, so this
+ * stays on screen until it's closed (see Toast).
+ */
+export function reviewedLine(title: string, o: { did: readonly string[]; kept: readonly string[]; cut?: boolean }): string {
+  const made = o.did.length ? `: ${listed(o.did)} ${o.did.length > 1 ? 'are' : 'is'} made from it now` : o.kept.length ? '' : ': nothing in it needed changing'
+  const left = o.kept.length ? `${made ? ';' : ':'} left ${listed(o.kept)} as you changed ${o.kept.length > 1 ? 'them' : 'it'}` : ''
+  // An answer that still ran out of room may be missing the end of the meeting: said, not passed over.
+  const short = o.cut ? '. The model’s answer ran out of room, so the end of the meeting may be missing' : ''
+  return `Reviewed “${title}”${made}${left}${short}`
+}
+
+/**
+ * What was changed by hand during a meeting whose first review didn't come off, by frame: the
+ * review that does come off still leaves those alone.
+ */
+const touchedThen = new Map<Id, ReadonlySet<Id>>()
+
 /**
  * Reviews a meeting against its whole transcript, in the background: the assistant writes the
  * meeting down once (who really spoke, the complete ideas, what it came to), names are corrected
  * everywhere, and the frame's views are made or updated from it, leaving alone anything changed
- * by hand. `arrange`: the first review lays the frame out afresh.
+ * by hand. `arrange`: the first review lays the frame out afresh; a frame that has never been
+ * reviewed (its first review failed) is laid out by the one that works, whoever asked for it.
+ *
+ * However it ends, it says so in words that stay until they're closed: what it made, or why it
+ * made nothing. An answer with nothing in it is asked for once more first.
  */
 export async function reviewMeeting(ws: Workspace, editor: Editor, frame: Id, o: { record?: MeetingRecord; picks?: MeetingPicks; touched?: ReadonlySet<Id>; arrange?: boolean } = {}) {
   if (editor.reviewing.has(frame) || editor.readOnly) return
@@ -125,13 +151,18 @@ export async function reviewMeeting(ws: Workspace, editor: Editor, frame: Id, o:
   if (!got.lines.length) return editor.setStatus('Nothing was said in this meeting to review')
   editor.setReviewing(frame, true)
   editor.setStatus('Reviewing the meeting against its whole transcript…')
+  if (o.touched) touchedThen.set(frame, o.touched)
   try {
     // The board's brief says what the meeting was about, so the record keeps to it as the notes did.
     // Asked of what's chosen for reviews (the assistant's own, unless another was picked): it's read once and waited for.
     let cut = false
-    const reply = await askOnce(ws.server, withBrief(MEETING_REVIEW, editor.board.brief), reviewText(got), undefined, { use: 'review', cut: () => (cut = true) })
-    const review = parseReview(reply)
-    if (!review.ideas.length && !review.outcomes.length) return editor.setStatus('The review came back empty, so the notes are as they were')
+    const system = withBrief(MEETING_REVIEW, editor.board.brief)
+    const asked = reviewText(got)
+    const { review, said } = await reviewFrom(() => {
+      cut = false
+      return askOnce(ws.server, system, asked, undefined, { use: 'review', cut: () => (cut = true) })
+    }, REVIEW_EXAMPLES)
+    if (!review) return editor.setStatus(`Couldn’t review the meeting: asked twice, and ${cameBack(said)}. Its notes are as they were`)
     // Who spoke, corrected once for everything.
     const fixed = correctSpeakers(got.lines, review)
     for (const r of fixed.renames) editor.renameInMeeting(frame, r.from, r.to)
@@ -140,7 +171,9 @@ export async function reviewMeeting(ws: Workspace, editor: Editor, frame: Id, o:
     const picks = { ...ALL_PICKS, ...got.picks, ...o.picks }
     const at = editor.board.items.find((i) => i.id === frame)
     const detail = at?.meeting?.detail ?? firstDetail(review)
-    const kept = editor.polishMeeting({
+    // Never reviewed yet (a frame's level of detail is set by its first review): this is the first.
+    const first = at?.meeting?.detail === undefined
+    const out = editor.polishMeeting({
       frame,
       title,
       review,
@@ -151,14 +184,13 @@ export async function reviewMeeting(ws: Workspace, editor: Editor, frame: Id, o:
       lines,
       people: peopleOf(review, lines),
       transcript: transcriptText({ lines: joinFragments(lines) }),
-      touched: o.touched,
-      arrange: !!o.arrange,
+      touched: o.touched ?? (first ? touchedThen.get(frame) : undefined),
+      arrange: !!o.arrange || first,
     })
-    if (kept === null) return editor.setStatus('The meeting’s frame is gone, so its review wasn’t used')
+    if (out === null) return editor.setStatus('Couldn’t use the meeting’s review: its frame is gone')
+    touchedThen.delete(frame)
     await saveRecord(ws, editor, frame, { ...got, v: 2, title, lines, review, picks })
-    const left = kept.length ? `; left ${kept.join(' and ')} as you changed ${kept.length > 1 ? 'them' : 'it'}` : ''
-    // An answer that still ran out of room may be missing the end of the meeting: said, not passed over.
-    editor.setStatus(cut ? `Reviewed “${title}”, but the model’s answer ran out of room, so the end of the meeting may be missing${left}` : `Reviewed “${title}”${left}`)
+    editor.setStatus(reviewedLine(title, { ...out, cut }))
   } catch (err) {
     editor.setStatus(`Couldn’t review the meeting (${(err as Error).message}); its notes are as they were`)
   } finally {
@@ -183,7 +215,7 @@ export async function showDetail(ws: Workspace, editor: Editor, frame: Id, detai
     people: peopleOf(record.review, record.lines),
     arrange: false,
     only: ['map', 'timeline'],
-  })
+  })?.kept ?? null
   const name = DETAILS.find((d) => d.level === detail)?.name ?? ''
   if (kept !== null) editor.setStatus(kept.length ? `Showing ${name.toLowerCase()} detail; left ${kept.join(' and ')} as you changed ${kept.length > 1 ? 'them' : 'it'}` : `Showing ${name.toLowerCase()} detail`)
 }

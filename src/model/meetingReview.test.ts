@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import * as B from './board'
 const { emptyBoard } = B
 import {
+  cameBack,
   cleanReview,
   contentSig,
   correctSpeakers,
@@ -10,16 +11,19 @@ import {
   mapTree,
   moreWords,
   nameGiven,
+  nothingIn,
   outcomeRows,
   overviewText,
   parseReview,
   readClock,
   renameIn,
   renameInReview,
+  reviewFrom,
   speakerTimeline,
   swapName,
   unfinished,
   voicesWorkedOut,
+  withoutExamples,
 } from './meetingReview'
 import type { Item } from './types'
 
@@ -449,5 +453,75 @@ describe('telling hand edits from made ones', () => {
     expect(handEdited({ ...old, table: { ...t, columns: [t.columns[0], { ...t.columns[1], width: 420, sized: true }] } })).toBe(false)
     // But a cell changed by hand since then still shows.
     expect(handEdited({ ...old, table: { ...t, rows: [{ ...t.rows[0], cells: { ...t.rows[0].cells, b: 'Keep the date' } }, t.rows[1]] } })).toBe(true)
+  })
+})
+
+describe('an answer that can’t be used, and one that copies the form', () => {
+  const EXAMPLES = ['4:05 | Brian | Launch > Venue | 1 | Three venues downtown are all under budget', "16:20 | Sam | Launch > Date | 1 | The launch moved from May 12 to June 2, because invitations couldn't go out in time"]
+  const GOOD = 'Title: Video models\nIdeas:\n- 3:02 | Jo | Models | 1 | The newest model follows a prompt to the letter\n'
+
+  it('counts a review as having something in it when it has ideas, outcomes, notes or a summary', () => {
+    expect(nothingIn(parseReview(''))).toBe(true)
+    expect(nothingIn(parseReview('Title: Only a title'))).toBe(true)
+    expect(nothingIn(parseReview('I could not find a meeting in this transcript.'))).toBe(true)
+    expect(nothingIn(parseReview(GOOD))).toBe(false)
+    expect(nothingIn(parseReview('Outcomes:\n- Decision: Go'))).toBe(false)
+    // Notes and a summary with no ideas or outcomes still make a mind map and an overview.
+    expect(nothingIn(parseReview('Notes:\n- 0:30 | ? | Launch | 1 | Going ahead in May'))).toBe(false)
+    expect(nothingIn(parseReview('Summary:\nThe launch goes ahead in May.'))).toBe(false)
+  })
+
+  it('leaves out the idea and the note a model copied from the form, whatever time or name it put on them', () => {
+    const reply = [
+      'Title: Video models',
+      'Ideas:',
+      '- 3:02 | Jo | Models | 1 | The newest model follows a prompt to the letter',
+      '- 4:05 | Brian | Launch > Venue | 1 | Three venues downtown are all under budget',
+      '- 7:10 | Jo | Models > Venue | 2 | **Three venues downtown are all under budget.**',
+      'Notes:',
+      "- 16:20 | Sam | Launch > Date | 1 | The launch moved from May 12 to June 2, because invitations couldn't go out in time",
+      '- 5:00 | Jo | Models | 1 | Prompts are followed more literally than a year ago',
+      'Summary:',
+      'Three venues downtown are all under budget, said nobody: this line has no cells and stays.',
+    ].join('\n')
+    const r = parseReview(withoutExamples(reply, EXAMPLES))
+    expect(r.ideas.map((i) => i.text)).toEqual(['The newest model follows a prompt to the letter'])
+    expect(r.notes!.map((i) => i.text)).toEqual(['Prompts are followed more literally than a year ago'])
+    expect(r.summary).toContain('this line has no cells and stays')
+    // With nothing to leave out, an answer is as it was.
+    expect(withoutExamples(reply, [])).toBe(reply)
+    expect(withoutExamples(GOOD, EXAMPLES)).toBe(GOOD)
+  })
+
+  it('asks once more when an answer has nothing in it, and gives up after the second', async () => {
+    const answers = ['Sorry, I need the transcript first.', GOOD, 'never asked for']
+    let asked = 0
+    const second = await reviewFrom(async () => answers[asked++]!)
+    expect(asked).toBe(2)
+    expect(second.review!.ideas).toHaveLength(1)
+    expect(second.said).toBe(GOOD)
+    // A good answer is asked for once.
+    asked = 1
+    expect((await reviewFrom(async () => answers[asked++]!)).review!.title).toBe('Video models')
+    expect(asked).toBe(2)
+    // Two with nothing in them: no review, and the last answer to say what came back.
+    let n = 0
+    const none = await reviewFrom(async () => ['', 'Still nothing I can use.'][n++]!)
+    expect(n).toBe(2)
+    expect(none).toEqual({ review: null, said: 'Still nothing I can use.' })
+    // An answer made only of the form's examples has nothing in it either.
+    let m = 0
+    const copied = await reviewFrom(async () => (m++, `Ideas:\n- ${EXAMPLES[0]}\nNotes:\n- ${EXAMPLES[1]}`), EXAMPLES)
+    expect(m).toBe(2)
+    expect(copied.review).toBeNull()
+  })
+
+  it('says what came back when an answer couldn’t be used', () => {
+    expect(cameBack('')).toBe('the model wrote nothing')
+    expect(cameBack('  \n ')).toBe('the model wrote nothing')
+    expect(cameBack('Sorry,\nI need the transcript first.')).toBe('the model’s answer wasn’t in the form asked for: 35 characters, starting “Sorry, I need the transcript first.”')
+    const long = cameBack('x'.repeat(1500))
+    expect(long).toContain('1,500 characters')
+    expect(long).toContain(`“${'x'.repeat(80)}…”`)
   })
 })

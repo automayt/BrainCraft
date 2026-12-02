@@ -241,6 +241,50 @@ export function parseReview(text: string): Review {
   return out
 }
 
+/** A review with nothing in it to make a view from: no ideas, outcomes, notes or summary. */
+export const nothingIn = (r: Review) => !r.ideas.length && !r.outcomes.length && !r.notes?.length && !r.summary
+
+/** What an idea or note says: the last cell of its line, as it would be compared. */
+const saidIn = (line: string) =>
+  clean(line.split('|').pop() ?? '')
+    .toLowerCase()
+    .replace(/[.。]+$/, '')
+
+/**
+ * A model's answer without the ideas and notes it copied from the form it was shown. The form
+ * gives one of each to show how they're written, and a smaller model writes them down again as
+ * though they'd been said, whatever time or name it puts on them.
+ */
+export function withoutExamples(reply: string, examples: readonly string[]): string {
+  const theirs = new Set(examples.map(saidIn).filter(Boolean))
+  return reply
+    .split('\n')
+    .filter((l) => l.split('|').length < 5 || !theirs.has(saidIn(l)))
+    .join('\n')
+}
+
+/** What an answer that couldn't be used was, briefly, for whoever has to find out why. */
+export function cameBack(reply: string): string {
+  const t = reply.replace(/\s+/g, ' ').trim()
+  if (!t) return 'the model wrote nothing'
+  return `the model’s answer wasn’t in the form asked for: ${t.length.toLocaleString('en')} characters, starting “${t.slice(0, 80)}${t.length > 80 ? '…' : ''}”`
+}
+
+/**
+ * A review asked for until one comes back with something in it, twice at most: a model that
+ * answers with nothing, or not in the form, usually does better asked again, and the review is
+ * waited for anyway. `review` is null when neither answer could be used; `said` is the last one.
+ */
+export async function reviewFrom(ask: () => Promise<string>, examples: readonly string[] = [], tries = 2): Promise<{ review: Review | null; said: string }> {
+  let said = ''
+  for (let go = 0; go < tries; go++) {
+    said = await ask()
+    const review = parseReview(withoutExamples(said, examples))
+    if (!nothingIn(review)) return { review, said }
+  }
+  return { review: null, said }
+}
+
 /** The ideas a view shows at a level of detail. */
 export const ideasAt = (r: Review, detail: Detail) => r.ideas.filter((i) => i.weight <= detail)
 

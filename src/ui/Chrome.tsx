@@ -24,6 +24,7 @@ import { LiveBar } from './Live'
 import { appName } from '../store/brand'
 import { useClickAway } from './useClickAway'
 import { isFolded, refold } from './topBarFold'
+import { PROBLEM, staysUntilClosed } from './statusStays'
 
 /** A label with an optional key shown on hover, positioned by the parent's `data-tip-side`. */
 function Tip({ label, keys }: { label: string; keys?: string }) {
@@ -802,10 +803,7 @@ export function BottomLeft() {
   )
 }
 
-/** A message about something that went wrong, which stays until it's closed. */
-const PROBLEM = /^(Couldn’t|Couldn't|Can’t|Can't|You no longer|That (board|link) |Something went wrong)|(failed|error)/i
-
-/** Status messages appear for long enough to read (longer ones longer), then fade; problems stay until closed. */
+/** Status messages appear for long enough to read (longer ones longer), then fade; problems, and the end of something waited for, stay until closed. */
 export function Toast() {
   const editor = useEditor()
   const [shown, setShown] = useState(false)
@@ -813,6 +811,7 @@ export function Toast() {
   const [text, setText] = useState('')
   const last = useRef('')
   const problem = PROBLEM.test(text)
+  const stays = staysUntilClosed(text)
   const hide = () => {
     setShown(false)
     last.current = ''
@@ -823,15 +822,15 @@ export function Toast() {
     last.current = editor.status
     setText(editor.status)
     setShown(true)
-    if (PROBLEM.test(editor.status)) return
+    if (staysUntilClosed(editor.status)) return
     const t = setTimeout(hide, Math.min(8000, 2400 + editor.status.length * 45))
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor.status, editor])
   return (
-    <div className={`toast${shown ? ' show' : ''}${problem ? ' problem' : ''}`} role={problem ? 'alert' : 'status'} aria-live={problem ? 'assertive' : 'polite'}>
+    <div className={`toast${shown ? ' show' : ''}${stays ? ' stays' : ''}${problem ? ' problem' : ''}`} role={problem ? 'alert' : 'status'} aria-live={problem ? 'assertive' : 'polite'}>
       {text}
-      {problem && shown && (
+      {stays && shown && (
         <button className="toast-close" aria-label="Close the message" onMouseDown={keepFocus} onClick={hide}>
           ×
         </button>

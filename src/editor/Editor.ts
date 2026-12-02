@@ -644,18 +644,21 @@ export class Editor {
   }
 
   /**
-   * A meeting's views made or updated from its review, as one undoable step. Returns the views kept
-   * as they were because someone changed them by hand, or null when nothing could be done.
+   * A meeting's views made or updated from its review, as one undoable step. Returns the views made
+   * or made again (`did`) and those kept as they were because someone changed them by hand
+   * (`kept`), or null when nothing could be done.
    */
-  polishMeeting(o: Polish): string[] | null {
+  polishMeeting(o: Polish): { kept: string[]; did: string[] } | null {
     if (this.readOnly || B.getItem(this.board, o.frame)?.kind !== 'frame') return null
     let kept: string[] = []
+    let did: string[] = []
     this.edit((b) => {
       const out = polishMeeting(b, o, this.measure)
       kept = out.kept
+      did = out.did
       return out.board
     })
-    return kept
+    return { kept, did }
   }
 
   /** One name corrected everywhere in a meeting's frame, as one undoable step. */

@@ -240,4 +240,40 @@ describe('a model that thinks before it answers', () => {
     expect(said(r)).toBe('Title: Launch')
     expect(sent).toHaveLength(2)
   })
+
+  it('is asked again with its thinking off when it thought, stopped and wrote nothing', async () => {
+    const { f, sent } = sseFetch([[delta({ reasoning_content: 'The review would be: Title: Launch…' }, 'stop')], [delta({ content: 'Title: Launch' }, 'stop')]])
+    const r = await new OpenAiBackend({ base: 'http://x/v1', model: 'm', label: 'm', fetch: f }).turn(ask, () => {})
+    expect(said(r)).toBe('Title: Launch')
+    expect(sent).toHaveLength(2)
+    expect(sent[1].body.chat_template_kwargs).toEqual({ enable_thinking: false })
+    // One that neither thought nor wrote is not asked again: it had nothing to say.
+    const quiet = sseFetch([[delta({}, 'stop')]])
+    const none = await new OpenAiBackend({ base: 'http://x/v1', model: 'm', label: 'm', fetch: quiet.f }).turn(ask, () => {})
+    expect(none).toMatchObject({ content: [], stop: 'end_turn' })
+    expect(quiet.sent).toHaveLength(1)
+  })
+})
+
+describe('a model server that fails after saying its answer is coming', () => {
+  const ask = { system: 'S', messages: [{ role: 'user' as const, content: 'Review this meeting' }], tools: [] }
+  const backend = (f: typeof fetch) => new OpenAiBackend({ base: 'http://x/v1', model: 'm', label: 'm', fetch: f })
+
+  it('says what the server said went wrong, rather than reading it as an answer with nothing in it', async () => {
+    const inWords = sseFetch([[{ error: { message: 'The model ran out of memory' } }]])
+    await expect(backend(inWords.f).turn(ask, () => {})).rejects.toThrow('The model server stopped with an error: The model ran out of memory')
+    // The same part way through an answer: half a review is not the review.
+    const partWay = sseFetch([[delta({ content: 'Title: Launch\nOutcomes:' }), { error: 'engine died' }]])
+    await expect(backend(partWay.f).turn(ask, () => {})).rejects.toThrow('stopped with an error: engine died')
+    const noReason = sseFetch([[{ error: {} }]])
+    await expect(backend(noReason.f).turn(ask, () => {})).rejects.toThrow('stopped with an error: it gave no reason')
+  })
+
+  it('says so when the answer was closed before anything came', async () => {
+    const nothing = sseFetch([[]])
+    await expect(backend(nothing.f).turn(ask, () => {})).rejects.toThrow('closed its answer before writing anything')
+    // An answer that ended properly with nothing in it is the model's, not a failure.
+    const ended = sseFetch([[delta({}, 'stop')]])
+    await expect(backend(ended.f).turn(ask, () => {})).resolves.toMatchObject({ content: [], stop: 'end_turn' })
+  })
 })

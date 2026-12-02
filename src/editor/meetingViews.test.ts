@@ -88,6 +88,8 @@ describe('a meeting’s views, made from its review', () => {
     const { b, frame } = meeting()
     const out = polish(b, frame)
     expect(out.kept).toEqual([])
+    // What it made, to be said when the review ends.
+    expect(out.did).toEqual(['the overview', 'the decisions table', 'the Actions board', 'the mind map', 'the speaker timeline'])
     const f = B.getItem(out.board, frame)!
     expect(f.text).toBe('Q3 launch planning')
     expect(f.meeting?.detail).toBe(3)
@@ -149,6 +151,8 @@ describe('a meeting’s views, made from its review', () => {
     once = B.updateItem(once, table.id, (i) => ({ ...i, locked: true }))
     const again = polishMeeting(once, { frame, title: 'Q3', review: { ...review, outcomes: [] }, detail: 2, picks: ALL_PICKS, length: 240_000, howLong: '4 min', lines: [], people: [], arrange: false }, fakeMeasure)
     expect(again.kept).toEqual(['the overview', 'the decisions table'])
+    // What it left isn't among what it made again (and with no actions now, the Actions board is as it was).
+    expect(again.did).toEqual(['the mind map', 'the speaker timeline'])
     expect(B.getItem(again.board, overview.id)!.text).toBe('My own summary')
     expect(B.getItem(again.board, table.id)!.table!.rows).toHaveLength(2)
   })

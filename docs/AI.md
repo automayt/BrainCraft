@@ -389,6 +389,21 @@ the notes on the board as the meeting goes.
   stopped, rather than losing the end of the meeting; if it can't finish, the
   status says so (see [models that think before they
   answer](#models-that-think-before-they-answer)).
+
+  A review takes a minute or several, and you'll have looked away by the time
+  it ends, so how it ended stays at the bottom of the board until you close
+  it. When it worked, that says what it made ("Reviewed “Q3 launch”: the
+  overview, the mind map and the speaker timeline are made from it now; left
+  the Actions board as you changed it"). When it didn't, it says why: what
+  the model's server said went wrong, or, after asking a second time, what
+  the model wrote instead of a review (how much, and how it began). Nothing
+  on the board changes in that case; **Review** on the frame asks again, and
+  the review that works lays the frame out as the first would have, still
+  leaving alone what you changed by hand during the meeting.
+
+  A smaller model sometimes copies the idea and the note that the review's
+  form shows as examples into its answer, as though they'd been said. Those
+  two are taken back out, whatever time or name it put on them.
 - **Detail.** The frame's **Detail** menu shows the mind map and the speaker
   timeline at **Important** (only what matters most), **Normal** or
   **Verbose** (every idea). A long meeting starts at Important. The
@@ -805,7 +820,14 @@ with nothing:
   the model's chat template; Qwen3 and others go by it). This is for any
   turn, not only the review. A server that doesn't take that setting leaves
   the first reply standing, and the status says the model used all its room
-  thinking.
+  thinking. The same is done for a model that thought, stopped of its own
+  accord and wrote nothing.
+
+A model server that fails part way through says so inside an answer it has
+already started (`data: {"error": …}`), with the request itself marked as
+having worked. That is reported as the failure it is, in the server's own
+words, rather than read as a model with nothing to say; so is an answer
+closed before anything came.
 
 If the review still can't finish, the model's context is too short for the
 meeting: serve it with a longer one, or turn its thinking off or limit it on

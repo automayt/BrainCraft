@@ -186,6 +186,13 @@ export const MEETING_AGENDA = `[MeetingNotes: a meeting is starting, and you'll 
  * Each section has one job: Ideas are who raised what and when (the speaker timeline), Notes are
  * how things stood at the end, by subject (the mind map), and the Summary is the few sentences on top.
  */
+/**
+ * The idea and the note the review's form shows, to show how one is written. A smaller model
+ * sometimes copies them into its answer as though they'd been said: they're taken back out (see
+ * withoutExamples), or a meeting about something else ends up with a venue and a launch date.
+ */
+export const REVIEW_EXAMPLES = ['4:05 | Brian | Launch > Venue | 1 | Three venues downtown are all under budget', "16:20 | Sam | Launch > Date | 1 | The launch moved from May 12 to June 2, because invitations couldn't go out in time"] as const
+
 export const MEETING_REVIEW = `You review the transcript of a meeting that has just ended and write the meeting down once, consolidated, for the notes. Write exactly the form below and nothing else: no introduction, no remarks after.
 
 Title: a few words saying what the meeting was about
@@ -200,9 +207,9 @@ Outcomes:
 - Blocker: what is in the way | who raised it
 - Question: what is still open | who asked
 Ideas:
-- 4:05 | Brian | Launch > Venue | 1 | Three venues downtown are all under budget
+- ${REVIEW_EXAMPLES[0]}
 Notes:
-- 16:20 | Sam | Launch > Date | 1 | The launch moved from May 12 to June 2, because invitations couldn't go out in time
+- ${REVIEW_EXAMPLES[1]}
 Summary:
 three to six sentences making sense of the meeting for someone who wasn't there
 

@@ -307,12 +307,13 @@ export class OpenAiBackend implements Backend {
   /**
    * One step. A model that thinks before it answers can spend its whole answer thinking and write
    * nothing: then it's asked once more with its thinking turned off (as vLLM and others take it,
-   * `chat_template_kwargs.enable_thinking`), which is better than no answer at all. A server that
-   * won't take that leaves the first reply standing.
+   * `chat_template_kwargs.enable_thinking`), which is better than no answer at all. The same when
+   * it thought, stopped of its own accord and wrote nothing. A server that won't take that leaves
+   * the first reply standing.
    */
   async turn(req: TurnRequest, onText: (delta: string) => void, signal?: AbortSignal): Promise<TurnResult> {
     const first = await this.ask(req, onText, signal, true)
-    if (first.stop !== 'max_tokens' || first.content.length) return first
+    if (first.content.length || (first.stop !== 'max_tokens' && !first.thought)) return first
     try {
       return await this.ask(req, onText, signal, false)
     } catch (err) {
@@ -351,11 +352,13 @@ export class OpenAiBackend implements Backend {
     let text = ''
     let finish = ''
     let thought = 0
+    let failed = ''
     let usage: TurnResult['usage']
     const calls: { id: string; name: string; args: string }[] = []
     const filter = new FenceFilter(onText)
     await readEvents(res.body, (raw) => {
       const d = raw as {
+        error?: { message?: unknown } | string
         choices?: {
           delta?: { content?: string | null; reasoning?: string | null; reasoning_content?: string | null; tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[] }
           finish_reason?: string | null
@@ -363,6 +366,7 @@ export class OpenAiBackend implements Backend {
         usage?: { prompt_tokens?: number; completion_tokens?: number }
       }
       if (d.usage) usage = { input: d.usage.prompt_tokens ?? 0, output: d.usage.completion_tokens ?? 0 }
+      if (d.error) failed = (typeof d.error === 'string' ? d.error : typeof d.error.message === 'string' ? d.error.message : '') || 'it gave no reason'
       const c = d.choices?.[0]
       if (!c) return
       // Its thinking, where the server keeps that apart from its words (by either name): counted, never shown.
@@ -381,6 +385,11 @@ export class OpenAiBackend implements Backend {
       }
       if (c.finish_reason) finish = c.finish_reason
     })
+    // A server that fails part way says so inside the answer, having already said the answer was
+    // coming: read as an answer, that's a model with nothing to say, and nobody learns why.
+    if (failed) throw new BackendError(`The model server stopped with an error: ${failed.slice(0, 300)}`)
+    // Nothing came at all, not even an ending: the answer was closed before it began.
+    if (!text && !thought && !calls.length && !finish) throw new BackendError('The model server closed its answer before writing anything')
     // Thinking left inside the words isn't part of the answer.
     const whole = text
     text = withoutThinking(text)

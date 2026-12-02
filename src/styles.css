@@ -1678,18 +1678,21 @@ button.on,
   transform: translate(-50%, 0);
 }
 
-/* Something went wrong: it waits to be read, with a way to close it. */
-.toast.problem {
+/* A message that waits to be read (something went wrong, or something waited for has ended), with a way to close it. */
+.toast.stays {
   display: flex;
   align-items: center;
   gap: 10px;
   padding-right: 6px;
-  color: #fff;
-  background: var(--danger-strong, #b4233f);
 }
 
-.toast.problem.show {
+.toast.stays.show {
   pointer-events: auto;
+}
+
+.toast.problem {
+  color: #fff;
+  background: var(--danger-strong, #b4233f);
 }
 
 .toast-close {
