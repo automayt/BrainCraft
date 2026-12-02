@@ -187,36 +187,40 @@ export const MEETING_AGENDA = `[MeetingNotes: a meeting is starting, and you'll 
  * how things stood at the end, by subject (the mind map), and the Summary is the few sentences on top.
  */
 /**
- * The idea and the note the review's form shows, to show how one is written. A smaller model
- * sometimes copies them into its answer as though they'd been said: they're taken back out (see
- * withoutExamples), or a meeting about something else ends up with a venue and a launch date.
+ * The form a review is written in. It shows the shape of each line with slots in angle brackets
+ * and nothing that could pass for something said: a form with a made-up idea and note in it had a
+ * smaller model write those down as the meeting's own (an hour about something else came back
+ * with a venue found and a launch moved, as a decision and in its summary).
  */
-export const REVIEW_EXAMPLES = ['4:05 | Brian | Launch > Venue | 1 | Three venues downtown are all under budget', "16:20 | Sam | Launch > Date | 1 | The launch moved from May 12 to June 2, because invitations couldn't go out in time"] as const
-
-export const MEETING_REVIEW = `You review the transcript of a meeting that has just ended and write the meeting down once, consolidated, for the notes. Write exactly the form below and nothing else: no introduction, no remarks after.
-
-Title: a few words saying what the meeting was about
+const REVIEW_FORM = `Title: <a few words saying what the meeting was about>
 Speakers:
-- Voice 2 = Sam
-- 12:30 = Brian
+- Voice 2 = <their name>
+- 12:30 = <who said that line>
 Outcomes:
-- Update: what someone reported | who
-- Decision: what was agreed
-- Proposal: what was put forward but not agreed | who proposed it
-- Action: what is to be done | who took it on | when it's due
-- Blocker: what is in the way | who raised it
-- Question: what is still open | who asked
+- Update: <what someone reported> | <who>
+- Decision: <what was agreed>
+- Proposal: <what was put forward but not agreed> | <who proposed it>
+- Action: <what is to be done> | <who took it on> | <when it's due>
+- Blocker: <what is in the way> | <who raised it>
+- Question: <what is still open> | <who asked>
 Ideas:
-- ${REVIEW_EXAMPLES[0]}
+- <time> | <who> | <subject> > <topic> | <1, 2 or 3> | <the point they made, as a whole sentence>
 Notes:
-- ${REVIEW_EXAMPLES[1]}
+- <time> | <who> | <subject> > <topic> | <1, 2 or 3> | <where it ended up and why, in a sentence or two>
 Summary:
-three to six sentences making sense of the meeting for someone who wasn't there
+<three to six sentences making sense of the meeting for someone who wasn't there>`
 
-Speakers: the transcript's lines start with who said them, as far as was known when they were heard: a name, a numbered voice ("Voice 2"), or "Not sure who". Work out who they really were from the conversation, as a careful note-taker would: someone is addressed by name and that voice answers, someone introduces themselves, someone refers to what they said earlier, a line clearly continues or answers the one before. For a voice that's clearly someone, write "Voice N = Name" (or "Old name = Right name" when a name was wrong); for a single line whose speaker is clear from what's around it, write its time and the name ("12:30 = Brian"). Only what's clear: never guess. Leave the section empty when there's nothing to correct.
-Outcomes: what the meeting came to. Keep proposals apart from decisions: a Decision is only what was agreed. An Action's owner is who took it on, "?" when nobody did; its due date as said, or as YYYY-MM-DD when a date is clear from the meeting's date. Nothing that wasn't said.
+/** The form's lines that have slots: one written back with a slot still in it was copied, and is taken out (see withoutExamples). */
+export const REVIEW_EXAMPLES: readonly string[] = REVIEW_FORM.split('\n').filter((l) => l.includes('<'))
+
+export const MEETING_REVIEW = `You review the transcript of a meeting that has just ended and write the meeting down once, consolidated, for the notes. Write exactly the form below and nothing else: no introduction, no remarks after. Each <…> stands for what you write in its place, and each list has as many lines as the meeting calls for: often many, sometimes none.
+
+${REVIEW_FORM}
+
+Speakers: the transcript's lines start with who said them, as far as was known when they were heard: a name, a numbered voice ("Voice 2"), or "Not sure who". Work out who they really were from the conversation, as a careful note-taker would: someone is addressed by name and that voice answers, someone introduces themselves, someone refers to what they said earlier, a line clearly continues or answers the one before. For a voice that's clearly someone, write "Voice N = Name" (or "Old name = Right name" when a name was wrong); for a single line whose speaker is clear from what's around it, write its time and the name. Only what's clear: never guess. Leave the section empty when there's nothing to correct.
+Outcomes: what the meeting came to, of whichever kinds came up: as many of a kind as there were, and none of a kind there was none of. Keep proposals apart from decisions: a Decision is only what was agreed. An Action's owner is who took it on, "?" when nobody did; its due date as said, or as YYYY-MM-DD when a date is clear from the meeting's date. Nothing that wasn't said.
 Ideas: who brought what to the meeting, for its timeline: the points people made, in the order they were first raised. Each is a complete thought in plain words of your own that someone who wasn't there would understand: what was claimed, found or wanted, with its reason or what follows from it. Put together what belongs together: remarks that build one point, a fact with what it means, and a question with its answer are one idea, at the time the point was first raised. Never a fragment, an acknowledgement, small talk, a remark with the filler taken out, or words marked [unclear: …]. That makes far fewer ideas than lines said: about one for every two or three lines. Go right through the meeting, its last third as carefully as its first: a long meeting has many ideas, at least one for every two minutes of talk. A point the meeting later changed its mind about stays as it was made: this is the record of what was said when. Who: the person whose point it is, with the right names from Speakers ("?" when it was the room's, or not known). What it's about: a concept, and when a concept has many ideas a topic within it, joined by ">" (the concepts are the main subjects the meeting was about, each named in a few words: at least three, and as many as it really covered, so a long meeting that ranged widely has more. Never the meeting as a whole as one concept, and never a concept for each thing that came up: something with only one or two ideas goes under the concept it's nearest to, and what sets it apart is the topic after ">"). Weight: 1 for what matters most (decisions, key facts, commitments, risks), 2 for the main points, 3 for supporting detail; about a fifth of the ideas are 1.
-Notes: what the meeting amounts to, as things stood when it ended. They are what someone who wasn't there reads instead of the transcript, and the meeting's mind map is made from them. Go subject by subject, not through the meeting in order, and for each thing that was discussed write where it ended up and why: what was decided or found, with the reasons and numbers it rests on; where people disagreed, each side's position and how it was left; what is still open, and what it waits on. Anything overturned along the way appears only inside the note on what replaced it ("The launch moved from May 12 to June 2, because …"), never on its own as though it still held, so no note contradicts another. Leave out nothing the meeting covered: every concept the ideas have has its notes here, so that the notes alone tell the whole meeting. One note for each thing worth knowing, each a sentence or two; what several remarks made between them is one note, not several. Every line has the same five parts as an idea: the time it was settled or last talked about, whose point it mainly is ("?" when it's the room's), what it's about (the same concepts and topics as the ideas), its weight, and the note. Weight: 1 for where each main matter ended up; 2 for the other things worth knowing; 3 for the facts and figures those rest on (a price, a size, a date, how long something takes), each a short note of its own under the same topic, so that no number, name or date a reader would need is lost.
+Notes: what the meeting amounts to, as things stood when it ended. They are what someone who wasn't there reads instead of the transcript, and the meeting's mind map is made from them. Go subject by subject, not through the meeting in order, and for each thing that was discussed write where it ended up and why: what was decided or found, with the reasons and numbers it rests on; where people disagreed, each side's position and how it was left; what is still open, and what it waits on. Anything overturned along the way appears only inside the note on what replaced it (what it changed from, what to, and why), never on its own as though it still held, so no note contradicts another. Leave out nothing the meeting covered: every concept the ideas have has its notes here, so that the notes alone tell the whole meeting. One note for each thing worth knowing, each a sentence or two; what several remarks made between them is one note, not several. Every line has the same five parts as an idea: the time it was settled or last talked about, whose point it mainly is ("?" when it's the room's), what it's about (the same concepts and topics as the ideas), its weight, and the note. Weight: 1 for where each main matter ended up; 2 for the other things worth knowing; 3 for the facts and figures those rest on (a price, a size, a date, how long something takes), each a short note of its own under the same topic, so that no number, name or date a reader would need is lost.
 Summary: written last, once the rest is down, and what a reader wants most: the meeting made sense of for someone who wasn't there, in three to six sentences of plain prose, 120 words at most (no list, no headings). Say what the meeting was trying to settle, where it got to and why, and what people disagreed about or left open. The actions and outcomes are listed above, so don't list them again: name only what the rest hangs on. When something changed (a plan, a date, who does what), say what it changed from and to. Take it from the whole meeting, its start as much as its end, and put what matters first rather than retelling it in order. Nothing that wasn't said, and no praise or filler ("a productive meeting").
 Use the right names throughout, and the language the meeting was in. Add nothing that wasn't said: no currency, unit or detail nobody named.`
 

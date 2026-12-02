@@ -12,11 +12,13 @@ import type { Workspace } from '../store/workspace'
 import { recordOf, reviewMeeting, reviewedLine, saveRecord } from './meetingFiles'
 import { staysUntilClosed } from './statusStays'
 
-// What the model answers, in turn; and how often it was asked.
+// What the model answers, in turn; how often it was asked, and what it was given to read each time.
 const answers: (string | Error)[] = []
+const read: string[] = []
 let asked = 0
 vi.mock('../ai/once', () => ({
-  askOnce: async () => {
+  askOnce: async (_server: unknown, _system: string, text: string) => {
+    read.push(text)
     const a = answers[asked++]
     if (a instanceof Error) throw a
     return a ?? ''
@@ -41,7 +43,7 @@ const lines = [
 ]
 
 /** A meeting just framed, with its record kept but no review yet (files held in memory here). */
-async function meeting() {
+async function meeting(said: typeof lines = lines) {
   const editor = new Editor(B.emptyBoard(), fakeMeasure)
   const made = applyOps(editor.board, [{ op: 'createNote', text: 'Transcript', color: 'white', at: { x: 0, y: 0 } }], { measure: fakeMeasure })
   const framed = applyOps(made.board, [{ op: 'createFrame', title: 'Meeting', around: made.board.items.map((i) => i.id) }], { measure: fakeMeasure })
@@ -60,7 +62,7 @@ async function meeting() {
     fileBlob: async (f: BoardFile) => files.get(f.id) ?? null,
     deleteFile: async () => {},
   } as unknown as Workspace
-  const record: MeetingRecord = { v: 2, title: 'Meeting', started: 0, length: 240_000, lines, steps: [], picks: ALL_PICKS }
+  const record: MeetingRecord = { v: 2, title: 'Meeting', started: 0, length: Math.max(240_000, said[said.length - 1].at + 20_000), lines: said, steps: [], picks: ALL_PICKS }
   await saveRecord(ws, editor, frame, record)
   return { editor, ws, frame }
 }
@@ -70,6 +72,7 @@ const said = (editor: Editor, frame: Id) => inFrame(editor.board, frame).map((i)
 
 beforeEach(() => {
   answers.length = 0
+  read.length = 0
   asked = 0
 })
 
@@ -160,17 +163,29 @@ describe('reviewing a meeting, however the model answers', () => {
     expect(editor.status).toBe('Reviewed “Launch”: the overview and the mind map are made from it now')
   })
 
-  it('leaves out the idea and the note the model copied from the form it was shown', async () => {
+  it('leaves out the lines the model copied from the form it was shown', async () => {
+    // The form has a line with slots for each kind of thing: a speaker, each outcome, an idea, a note.
+    const slotted = (start: string) => REVIEW_EXAMPLES.filter((l) => l.startsWith(start))
+    expect(slotted('- Voice 2 = ')).toHaveLength(1)
+    expect(slotted('- Decision: ')).toHaveLength(1)
+    expect(slotted('- <time> | ')).toHaveLength(2)
+    expect(REVIEW_EXAMPLES.length).toBeGreaterThan(10)
     const { editor, ws, frame } = await meeting()
-    answers.push(GOOD.replace('Notes:\n', `- ${REVIEW_EXAMPLES[0]}\nNotes:\n- ${REVIEW_EXAMPLES[1]}\n`))
+    // An answer with every one of them copied in, among what it really wrote.
+    const copied = REVIEW_EXAMPLES.filter((l) => l.startsWith('- '))
+    answers.push(GOOD.replace('Outcomes:\n', `Speakers:\n${copied.filter((l) => l.includes(' = ')).join('\n')}\nOutcomes:\n${copied.filter((l) => /^- [A-Z][a-z]+: /.test(l)).join('\n')}\n`).replace('Notes:\n', `${copied.filter((l) => l.startsWith('- <time>')).join('\n')}\nNotes:\n`))
     await reviewMeeting(ws, editor, frame, { arrange: true })
+    expect(asked).toBe(1)
     const all = said(editor, frame)
     expect(all).toContain('May avoids the conference clash')
-    expect(all).not.toContain('Three venues downtown')
-    expect(all).not.toContain('invitations couldn')
+    expect(all).not.toMatch(/<[a-z1][^>]*>/)
     const record = (await recordOf(ws, editor, frame)) as MeetingRecord
     expect(record.review!.ideas).toHaveLength(2)
     expect(record.review!.notes).toHaveLength(1)
+    expect(record.review!.outcomes).toHaveLength(2)
+    expect(record.review!.renames).toEqual([])
+    expect(record.review!.lineWho).toEqual([])
+    expect(record.lines.map((l) => l.who)).toEqual(['Sam', 'Brian'])
   })
 
   it('says what it left when reviewing again, and that stays too', async () => {
@@ -185,6 +200,81 @@ describe('reviewing a meeting, however the model answers', () => {
   })
 })
 
+describe('a long meeting whose review leaves most of it out', () => {
+  /** Forty minutes, a line every twenty seconds. */
+  const long = Array.from({ length: 120 }, (_, k) => ({ at: k * 20_000, text: `What was said in line ${k}.`, who: k % 2 ? 'Brian' : 'Sam' }))
+  /** What a model writes about one ten-minute part: a few ideas and a note, at times inside it. */
+  const part = (k: number) => `Ideas:
+- ${k * 10 + 2}:00 | Sam | Launch > Venue | 2 | First point of part ${k + 1}
+- ${k * 10 + 6}:30 | Brian | Budget | 2 | Second point of part ${k + 1}
+- ${k * 10 + 9}:00 | Sam | Budget | 3 | Third point of part ${k + 1}
+Notes:
+- ${k * 10 + 8}:00 | Sam | Launch > Venue | 1 | Where part ${k + 1} ended up`
+
+  it('goes through it in parts, and puts their ideas and notes with the first review’s title, outcomes and summary', async () => {
+    const { editor, ws, frame } = await meeting(long)
+    // The first answer: two ideas and a note for forty minutes. One part's answer has lines of the form copied into it.
+    answers.push(GOOD, part(0), `${part(1)}\n- 17:00 | <who> | <subject> > <topic> | 2 | <where it ended up and why, in a sentence or two>\nSpeakers:\n- 12:30 = <who said that line>`, part(2), part(3))
+    await reviewMeeting(ws, editor, frame, { arrange: true })
+    expect(asked).toBe(5)
+    // The first reading is the whole meeting; each part's is its ten minutes, and says which part it is.
+    expect(read[0]).toContain('[39:40] Brian:')
+    expect(read[1]).toContain('[0:00] Sam:')
+    expect(read[1]).toContain('[9:40] Brian:')
+    expect(read[1]).not.toContain('[10:00]')
+    expect(read[1]).toContain('[This is part 1 of 4 of the meeting: 0:00 to 9:40.')
+    expect(read[4]).toContain('[30:00] Sam:')
+    expect(read[4]).not.toContain('[29:40]')
+    expect(read[4]).toContain('[This is part 4 of 4 of the meeting: 30:00 to 39:40.')
+    // Each part is told the subjects named so far: the first review's, then what the parts before added.
+    expect(read[1]).toContain('Subjects named so far: Launch.')
+    expect(read[2]).toContain('Subjects named so far: Launch; Budget.')
+    const review = ((await recordOf(ws, editor, frame)) as MeetingRecord).review!
+    expect(review.title).toBe('Q3 launch planning')
+    expect(review.summary).toBe('The launch moves to May and Brian books the venue.')
+    expect(review.outcomes.map((o) => o.text)).toEqual(['Launch moves to May', 'Book the venue'])
+    expect(review.ideas).toHaveLength(12)
+    expect(review.ideas.map((i) => i.text)).not.toContain('May avoids the conference clash')
+    expect(review.notes!.map((i) => i.text)).toEqual(['Where part 1 ended up', 'Where part 2 ended up', 'Where part 3 ended up', 'Where part 4 ended up'])
+    expect(review.lineWho).toEqual([])
+    expect(said(editor, frame)).toContain('Second point of part 4')
+    expect(editor.status).toBe('Reviewed “Q3 launch planning”: the overview, the decisions table, the Actions board, the mind map and the speaker timeline are made from it now. Gone through in 4 parts, because the model’s first answer left most of the meeting out')
+    expect(staysUntilClosed(editor.status)).toBe(true)
+    expect(editor.reviewing.size).toBe(0)
+  })
+
+  it('keeps what the parts gave before one failed, and says when that is still little', async () => {
+    const { editor, ws, frame } = await meeting(long)
+    answers.push(GOOD, part(0), new Error('The model server stopped with an error: out of memory'), part(2))
+    await reviewMeeting(ws, editor, frame, { arrange: true })
+    // The part that failed ends it: the one after isn't asked for.
+    expect(asked).toBe(3)
+    const review = ((await recordOf(ws, editor, frame)) as MeetingRecord).review!
+    expect(review.ideas.map((i) => i.text)).toEqual(['First point of part 1', 'Second point of part 1', 'Third point of part 1'])
+    expect(review.outcomes).toHaveLength(2)
+    expect(editor.status).toBe('Reviewed “Q3 launch planning”: the overview, the decisions table, the Actions board, the mind map and the speaker timeline are made from it now. The model wrote little about a meeting this long, even going through it in 1 part: a more capable model would make more of it')
+  })
+
+  it('leaves the first review as it was when the parts give no more than it had', async () => {
+    const { editor, ws, frame } = await meeting(long)
+    answers.push(GOOD, 'Nothing to add.', '', 'Ideas:\n- 22:00 | Sam | Launch | 2 | One point', '')
+    await reviewMeeting(ws, editor, frame, { arrange: true })
+    expect(asked).toBe(5)
+    const review = ((await recordOf(ws, editor, frame)) as MeetingRecord).review!
+    expect(review.ideas.map((i) => i.text)).toEqual(['Three venues in the old town all come in under budget', 'May avoids the conference clash'])
+    expect(editor.status).toBe('Reviewed “Q3 launch planning”: the overview, the decisions table, the Actions board, the mind map and the speaker timeline are made from it now. The model wrote little about a meeting this long, and going through it in parts got no more: a more capable model would make more of it')
+  })
+
+  it('asks once for a long meeting whose review goes right through it', async () => {
+    const { editor, ws, frame } = await meeting(long)
+    answers.push(`Title: Q3 launch planning\n${[0, 1, 2, 3].map(part).join('\n').replace(/\nIdeas:\n/g, '\n').replace(/\nNotes:\n/g, '\n')}`)
+    await reviewMeeting(ws, editor, frame, { arrange: true })
+    expect(asked).toBe(1)
+    expect(((await recordOf(ws, editor, frame)) as MeetingRecord).review!.ideas).toHaveLength(16)
+    expect(editor.status).toBe('Reviewed “Q3 launch planning”: the overview, the mind map and the speaker timeline are made from it now')
+  })
+})
+
 describe('what a finished review says', () => {
   it('lists what it made and what it left, and says when the answer ran out of room', () => {
     expect(reviewedLine('Q3', { did: ['the overview'], kept: [] })).toBe('Reviewed “Q3”: the overview is made from it now')
@@ -192,6 +282,11 @@ describe('what a finished review says', () => {
     expect(reviewedLine('Q3', { did: [], kept: ['the overview', 'the mind map'] })).toBe('Reviewed “Q3”: left the overview and the mind map as you changed them')
     expect(reviewedLine('Q3', { did: [], kept: [] })).toBe('Reviewed “Q3”: nothing in it needed changing')
     expect(reviewedLine('Q3', { did: ['the mind map'], kept: [], cut: true })).toBe('Reviewed “Q3”: the mind map is made from it now. The model’s answer ran out of room, so the end of the meeting may be missing')
+    // A long meeting gone through in parts, and one a model wrote little about whatever was tried.
+    expect(reviewedLine('Q3', { did: ['the mind map'], kept: [], parts: 6 })).toBe('Reviewed “Q3”: the mind map is made from it now. Gone through in 6 parts, because the model’s first answer left most of the meeting out')
+    expect(reviewedLine('Q3', { did: ['the mind map'], kept: [], parts: 6, thin: true })).toBe('Reviewed “Q3”: the mind map is made from it now. The model wrote little about a meeting this long, even going through it in 6 parts: a more capable model would make more of it')
+    expect(reviewedLine('Q3', { did: ['the mind map'], kept: [], parts: 0, thin: true })).toBe('Reviewed “Q3”: the mind map is made from it now. The model wrote little about a meeting this long, and going through it in parts got no more: a more capable model would make more of it')
+    expect(reviewedLine('Q3', { did: ['the mind map'], kept: [], parts: 0, thin: false })).toBe('Reviewed “Q3”: the mind map is made from it now')
   })
 
   it('stays for a problem or a finished review, and fades for the rest', () => {

@@ -99,6 +99,13 @@ const person = (s: string | undefined): string | undefined => {
   return !t || /^(-|–|—|\?|none|nobody|n\/a|unknown|not sure( who)?|unclear)$/i.test(t) ? undefined : t.slice(0, 60)
 }
 
+/**
+ * An outcome that says there wasn't one: "None", "N/A", "None raised", "No specific blockers were
+ * raised". Only about the kinds themselves: "No budget was agreed for catering" is something the
+ * meeting came to.
+ */
+const NOTHING = /^(?:n\/a|(?:none|nothing)(?:\s+(?:was|were|raised|mentioned|identified|discussed|noted|recorded|reported|yet|so far))*|no\s+(?:\w+\s+){0,2}(?:blockers?|decisions?|actions?(?:\s+items?)?|questions?|proposals?|updates?|outcomes?)\b[^.]{0,60})[.!]?$/i
+
 /** Words a model writes where it has no name to give. */
 const NO_NAME = /\b(not|no|unknown|unclear|unsure|unconfirmed|confirmed|unidentified|nobody|someone|somebody|anyone|maybe|perhaps|possibly|probably|likely|guess|leave|leaving|same|sure|tbd|n\/a)\b/i
 
@@ -141,6 +148,22 @@ const clean = (s: string) =>
     .replace(/[*_`]+/g, '')
     .replace(/\s+/g, ' ')
     .trim()
+
+/**
+ * An idea's or a note's five parts: when, who, what it's about, its weight, and what it says.
+ * They're divided by "|", with ">" inside the third (subject > topic), and a smaller model mixes
+ * the two up ("3:40 | Jo > Models > 1 | …", "3:40 | Jo | Models > Prompts > 1 > …"). A line that
+ * isn't five cells is read by its shape instead: a time, then who and what it's about, a weight
+ * standing alone, and the rest.
+ */
+function fiveCells(item: string): string[] | null {
+  const cells = item.split('|').map((s) => s.trim())
+  if (cells.length >= 5) return cells
+  const m = /^(\[?(?:\d{1,2}:)?\d{1,3}:\d{2}\]?)\s*[|>]\s*(.+?)\s*[|>]\s*([123])\s*[|>]\s*(\S.*)$/.exec(item.trim())
+  if (!m) return null
+  const [who, ...path] = m[2].split(/\s*[|>]\s*/)
+  return path.length ? [m[1], who, path.join(' > '), m[3], m[4]] : null
+}
 
 /**
  * Reads the review the assistant wrote:
@@ -191,7 +214,7 @@ export function parseReview(text: string): Review {
     // A line of a list. Some models leave the dash off: then a line that reads as one of its section's is taken as one.
     const item =
       /^(?:[-*•]|\d+[.)])\s+(.+)$/.exec(line)?.[1] ??
-      ((part === 'ideas' || part === 'notes') && /^\[?\d{1,3}:\d{2}/.test(line) && line.split('|').length >= 5 ? line : part === 'outcomes' && /^[A-Za-z ]{3,20}\s*[:：]\s*\S/.test(line) ? line : undefined)
+      ((part === 'ideas' || part === 'notes') && /^\[?\d{1,3}:\d{2}/.test(line) && fiveCells(line) ? line : part === 'outcomes' && /^[A-Za-z ]{3,20}\s*[:：]\s*\S/.test(line) ? line : undefined)
     if (!item || !part) continue
     if (part === 'outcomes') {
       const m = /^([A-Za-z ]{3,20})\s*[:：]\s*(.+)$/.exec(item)
@@ -199,13 +222,15 @@ export function parseReview(text: string): Review {
       if (!m || !kind) continue
       const [what, who, when] = m[2].split('|').map((s) => s.trim())
       const t = clean(what)
-      if (!t) continue
-      const w = person(who)
+      // A model that fills in every kind writes "None" or "No blockers were raised" for one there was none of.
+      if (!t || NOTHING.test(t)) continue
+      // The name alone: some write the form's words after it ("James proposed it").
+      const w = person(who?.replace(/\s+(?:proposed|suggested|raised|asked|reported|took)\b.*$/i, ''))
       const due = clean(when ?? '')
       out.outcomes.push({ kind, text: t.slice(0, 300), ...(w ? { who: w } : {}), ...(due && !/^(-|–|—|none|n\/a|\?)$/i.test(due) ? { when: due.slice(0, 40) } : {}) })
     } else if (part === 'ideas' || part === 'notes') {
-      const cells = item.split('|').map((s) => s.trim())
-      if (cells.length < 5) continue
+      const cells = fiveCells(item)
+      if (!cells) continue
       const at = readClock(cells[0])
       const t = clean(cells.slice(4).join(' | '))
       if (at === null || !t) continue
@@ -250,17 +275,84 @@ const saidIn = (line: string) =>
     .toLowerCase()
     .replace(/[.。]+$/, '')
 
+/** A slot in the review's form: what stands for something to be written there. */
+const SLOT = /<[^<>|\n]{2,}>/g
+
 /**
- * A model's answer without the ideas and notes it copied from the form it was shown. The form
- * gives one of each to show how they're written, and a smaller model writes them down again as
- * though they'd been said, whatever time or name it puts on them.
+ * A model's answer without the lines it copied from the form it was shown: any line that still
+ * has one of the form's slots in it ("<their name>"), and any idea or note that says what one of
+ * the form's says, whatever time or name is on it. A smaller model writes the form's own lines
+ * down again as though they'd been said.
  */
 export function withoutExamples(reply: string, examples: readonly string[]): string {
-  const theirs = new Set(examples.map(saidIn).filter(Boolean))
+  if (!examples.length) return reply
+  const said = new Set(examples.filter((e) => e.split('|').length >= 5).map(saidIn).filter(Boolean))
+  const slots = new Set(examples.flatMap((e) => e.match(SLOT) ?? []).map((s) => s.toLowerCase()))
+  const copied = (l: string) => (l.toLowerCase().match(SLOT) ?? []).some((s) => slots.has(s)) || (l.split('|').length >= 5 && said.has(saidIn(l)))
   return reply
     .split('\n')
-    .filter((l) => l.split('|').length < 5 || !theirs.has(saidIn(l)))
+    .filter((l) => !copied(l))
     .join('\n')
+}
+
+/** How long a stretch of a meeting a review is looked for in, and how long a part of one is when it's reviewed in parts. */
+const STRETCH = 5 * 60_000
+const PART = 10 * 60_000
+
+/**
+ * Whether a review leaves most of a long meeting out: a meeting of a quarter of an hour or more
+ * with fewer ideas and notes than one for every four minutes of talk, or with nothing from half of
+ * the five-minute stretches people talked in (a silence isn't something a review left out). A
+ * model asked for an idea for every two minutes writes several times that; a smaller one given an
+ * hour to read stops after a handful, or part way.
+ */
+export function thinReview(review: Review, lines: readonly { at: number }[]): boolean {
+  if (lines.length < 2) return false
+  const start = lines[0].at
+  if (lines[lines.length - 1].at - start < 15 * 60_000) return false
+  const talk = new Map<number, number>()
+  for (const l of lines) talk.set(Math.floor((l.at - start) / STRETCH), (talk.get(Math.floor((l.at - start) / STRETCH)) ?? 0) + 1)
+  const talked = [...talk].filter(([, n]) => n >= 3).map(([k]) => k)
+  const points = [...review.ideas, ...(review.notes ?? [])]
+  if (points.length < (talked.length * STRETCH) / (4 * 60_000)) return true
+  const covered = new Set(points.map((p) => Math.floor((p.at - start) / STRETCH)))
+  return talked.filter((k) => covered.has(k)).length < talked.length / 2
+}
+
+/** A meeting's lines in parts of about ten minutes each, in order; a last part too short to stand alone joins the one before. */
+export function partsOf<T extends { at: number }>(lines: readonly T[], each = PART): T[][] {
+  const out: T[][] = []
+  if (!lines.length) return out
+  const start = lines[0].at
+  for (const l of lines) {
+    const k = Math.floor((l.at - start) / each)
+    while (out.length <= k) out.push([])
+    out[k].push(l)
+  }
+  const parts = out.filter((p) => p.length)
+  const last = parts[parts.length - 1]
+  if (parts.length > 1 && (last[last.length - 1].at - last[0].at < each / 3 || last.length < 4)) parts[parts.length - 2].push(...parts.pop()!)
+  return parts
+}
+
+/**
+ * One review from a review of the whole meeting and reviews of its parts. The whole one read all
+ * of it once: its title, summary and outcomes stand (the parts' outcomes only when it has none),
+ * and who it found people to be comes first. The ideas and notes are the parts', which between
+ * them go right through the meeting; each is kept inside the stretch its part covered.
+ */
+export function mergeParts(whole: Review, parts: readonly { review: Review; from: number; to: number }[]): Review {
+  const inside = (i: Idea, p: { from: number; to: number }): Idea => (i.at < p.from || i.at > p.to ? { ...i, at: Math.min(p.to, Math.max(p.from, i.at)) } : i)
+  const ideas = parts.flatMap((p) => p.review.ideas.map((i) => inside(i, p)))
+  const notes = parts.flatMap((p) => (p.review.notes ?? []).map((i) => inside(i, p)))
+  const renames = [...whole.renames]
+  for (const r of parts.flatMap((p) => p.review.renames)) if (!renames.some((x) => x.from.toLowerCase() === r.from.toLowerCase())) renames.push(r)
+  const lineWho = [...whole.lineWho]
+  for (const l of parts.flatMap((p) => p.review.lineWho)) if (!lineWho.some((x) => x.at === l.at)) lineWho.push(l)
+  const outcomes = whole.outcomes.length ? whole.outcomes : parts.flatMap((p) => p.review.outcomes).filter((o, k, all) => all.findIndex((x) => x.kind === o.kind && x.text.toLowerCase() === o.text.toLowerCase()) === k)
+  const out: Review = { ...whole, ideas: ideas.length ? ideas.sort((a, b) => a.at - b.at) : whole.ideas, outcomes, renames, lineWho }
+  if (notes.length) out.notes = notes
+  return out
 }
 
 /** What an answer that couldn't be used was, briefly, for whoever has to find out why. */

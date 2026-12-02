@@ -9,18 +9,21 @@ import {
   handEdited,
   mapNotes,
   mapTree,
+  mergeParts,
   moreWords,
   nameGiven,
   nothingIn,
   outcomeRows,
   overviewText,
   parseReview,
+  partsOf,
   readClock,
   renameIn,
   renameInReview,
   reviewFrom,
   speakerTimeline,
   swapName,
+  thinReview,
   unfinished,
   voicesWorkedOut,
   withoutExamples,
@@ -456,6 +459,117 @@ describe('telling hand edits from made ones', () => {
   })
 })
 
+describe('ideas and notes whose dividers a model mixed up', () => {
+  it('reads a line by its shape when "|" and ">" were swapped about', () => {
+    const r = parseReview(
+      [
+        'Ideas:',
+        '- 3:40 | Jo > Models > 1 | Jo takes one model at a time',
+        '- 11:11 | Lee | Models > Dancing > 2 | Dancing is a hard test because limbs pass through each other',
+        '- 50:28 | Sam | Models > Shows > 1 > One model will be behind most generated shows',
+        '- 2:41 | Priya > Models | 3 > It makes whimsical clips, and its best are > the rest',
+        '7:50 | Priya > Models > Story > 1 | Two of them infer a story from a prompt',
+        'Notes:',
+        '- [54:30] | Priya | Models > How they work > 2 > Its conditioning differs | from the others',
+        // Not enough to go on: no weight standing alone, or nothing it's about.
+        '- 12:00 | Lee > Models > Dancing is hard',
+        '- 13:00 | Lee | 2 | Nobody said what this was about',
+        '- Lee thinks three models > two',
+      ].join('\n'),
+    )
+    expect(r.ideas).toEqual([
+      { at: 161_000, who: 'Priya', path: ['Models'], weight: 3, text: 'It makes whimsical clips, and its best are > the rest' },
+      { at: 220_000, who: 'Jo', path: ['Models'], weight: 1, text: 'Jo takes one model at a time' },
+      { at: 470_000, who: 'Priya', path: ['Models', 'Story'], weight: 1, text: 'Two of them infer a story from a prompt' },
+      { at: 671_000, who: 'Lee', path: ['Models', 'Dancing'], weight: 2, text: 'Dancing is a hard test because limbs pass through each other' },
+      { at: 3_028_000, who: 'Sam', path: ['Models', 'Shows'], weight: 1, text: 'One model will be behind most generated shows' },
+    ])
+    expect(r.notes).toEqual([{ at: 3_270_000, who: 'Priya', path: ['Models', 'How they work'], weight: 2, text: 'Its conditioning differs | from the others' }])
+    // A line written as asked is read as it always was, ">" in what it says and all.
+    expect(parseReview('Ideas:\n- 1:00 | Jo | Models > Prompts | 2 | Short prompts > long ones | usually').ideas).toEqual([{ at: 60_000, who: 'Jo', path: ['Models', 'Prompts'], weight: 2, text: 'Short prompts > long ones | usually' }])
+  })
+})
+
+describe('outcomes a model wrote to fill the form', () => {
+  it('leaves out one that says there was none, and keeps one that says what wasn’t settled', () => {
+    const r = parseReview(
+      ['Outcomes:', '- Blocker: No specific blockers were raised.', '- Question: None', '- Proposal: N/A', '- Update: None raised', '- Action: No action items were assigned', '- Decision: No budget was agreed for catering', '- Update: None of the three venues is free on the day', '- Question: Nothing was said about who signs off: who does?'].join('\n'),
+    )
+    expect(r.outcomes.map((o) => o.text)).toEqual(['No budget was agreed for catering', 'None of the three venues is free on the day', 'Nothing was said about who signs off: who does?'])
+  })
+
+  it('takes the name alone where the form’s words were written after it', () => {
+    const r = parseReview(['Outcomes:', '- Proposal: Run every model on camera moves alone | Jo proposed it', '- Action: Share the prompting guides | Priya took it on | Friday', '- Blocker: Renders are slow on small cards | Lee raised it', '- Question: Which model for close-ups? | Sam asked', '- Update: The newest model is out | Brian reported it', '- Action: Book the room | Brian'].join('\n'))
+    expect(r.outcomes.map((o) => o.who)).toEqual(['Jo', 'Priya', 'Lee', 'Sam', 'Brian', 'Brian'])
+    expect(r.outcomes[1].when).toBe('Friday')
+  })
+})
+
+describe('a review that leaves most of a long meeting out', () => {
+  /** A line every twenty seconds for so many minutes. */
+  const talk = (minutes: number) => Array.from({ length: minutes * 3 }, (_, k) => ({ at: k * 20_000, text: `Line ${k}`, who: 'Sam' }))
+  const point = (minute: number) => ({ at: minute * 60_000, path: ['Models'], text: `A point made at minute ${minute}`, weight: 2 as const })
+  const review = (ideas: number[], notes: number[] = []) => ({ ideas: ideas.map(point), ...(notes.length ? { notes: notes.map(point) } : {}), outcomes: [], renames: [], lineWho: [] })
+
+  it('is one with too few points for the meeting’s length, or with nothing from half of it', () => {
+    const hour = talk(60)
+    // Six points for an hour.
+    expect(thinReview(review([3, 4, 7, 10, 27, 40]), hour)).toBe(true)
+    // Twelve, one from every stretch of it: still under one for every four minutes.
+    expect(thinReview(review(Array.from({ length: 12 }, (_, k) => k * 5 + 2)), hour)).toBe(true)
+    // Plenty of points, all from the first twenty minutes.
+    expect(thinReview(review(Array.from({ length: 20 }, (_, k) => k)), hour)).toBe(true)
+    // One for every three minutes, right through: enough. Notes count as ideas do.
+    expect(thinReview(review(Array.from({ length: 20 }, (_, k) => k * 3)), hour)).toBe(false)
+    expect(thinReview(review([0, 6, 12, 18, 24, 30, 36, 42], [3, 9, 15, 21, 27, 33, 39, 45, 51, 57]), hour)).toBe(false)
+    // A short meeting is never looked at this way: a handful of points is what it has.
+    expect(thinReview(review([2]), talk(12))).toBe(false)
+    expect(thinReview(review([]), [])).toBe(false)
+    // Twenty minutes nobody talked in aren't missing from a review, and it needn't have points for them:
+    // ten for forty minutes of talk is enough, though the clock ran for an hour.
+    const gap = [...talk(20), ...talk(20).map((l) => ({ ...l, at: l.at + 40 * 60_000 }))]
+    expect(thinReview(review([0, 2, 5, 7, 10, 40, 42, 45, 50, 55]), gap)).toBe(false)
+    expect(thinReview(review([0, 2, 5, 7, 10, 40, 42, 45, 50]), gap)).toBe(true)
+  })
+
+  it('splits a meeting into parts of about ten minutes, the last never a scrap', () => {
+    expect(partsOf(talk(60)).map((p) => p.length)).toEqual([30, 30, 30, 30, 30, 30])
+    // Two minutes over: they join the part before.
+    expect(partsOf(talk(32)).map((p) => p.length)).toEqual([30, 30, 36])
+    expect(partsOf(talk(36)).map((p) => p.length)).toEqual([30, 30, 30, 18])
+    expect(partsOf(talk(8))).toHaveLength(1)
+    expect(partsOf([])).toEqual([])
+    // Every line is in exactly one part, in order.
+    expect(partsOf(talk(47)).flat()).toEqual(talk(47))
+    // Parts are by the clock, so a silence leaves no empty part.
+    expect(partsOf([...talk(10), ...talk(10).map((l) => ({ ...l, at: l.at + 50 * 60_000 }))])).toHaveLength(2)
+  })
+
+  it('puts the parts’ ideas and notes with the whole review’s title, summary and outcomes', () => {
+    const whole = { ...review([3, 27]), title: 'Video models', summary: 'They compared the models.', outcomes: [{ kind: 'decision' as const, text: 'Ship on Friday' }], renames: [{ from: 'Voice 2', to: 'Jo' }], lineWho: [{ at: 60_000, who: 'Lee' }] }
+    const first = { ...review([1, 4, 55], [8]), outcomes: [{ kind: 'action' as const, text: 'Book the room' }], renames: [{ from: 'Voice 2', to: 'Joe' }, { from: 'Voice 3', to: 'Priya' }], lineWho: [{ at: 60_000, who: 'Sam' }, { at: 120_000, who: 'Priya' }] }
+    const second = review([12, 18], [15])
+    const all = mergeParts(whole, [
+      { review: first, from: 0, to: 10 * 60_000 },
+      { review: second, from: 10 * 60_000, to: 20 * 60_000 },
+    ])
+    expect(all.title).toBe('Video models')
+    expect(all.summary).toBe('They compared the models.')
+    expect(all.outcomes.map((o) => o.text)).toEqual(['Ship on Friday'])
+    // A time a part gave from outside its own stretch is brought inside it; the order is by time.
+    expect(all.ideas.map((i) => i.at / 60_000)).toEqual([1, 4, 10, 12, 18])
+    expect(all.notes!.map((i) => i.at / 60_000)).toEqual([8, 15])
+    // Who people are: the whole review's word first, then what only a part found.
+    expect(all.renames).toEqual([{ from: 'Voice 2', to: 'Jo' }, { from: 'Voice 3', to: 'Priya' }])
+    expect(all.lineWho).toEqual([{ at: 60_000, who: 'Lee' }, { at: 120_000, who: 'Priya' }])
+    // With no outcomes of its own, the whole review takes the parts', each once.
+    const none = mergeParts({ ...whole, outcomes: [] }, [{ review: first, from: 0, to: 600_000 }, { review: { ...second, outcomes: [{ kind: 'action' as const, text: 'book the room' }] }, from: 600_000, to: 1_200_000 }])
+    expect(none.outcomes.map((o) => o.text)).toEqual(['Book the room'])
+    // Parts that came to nothing leave the whole review as it was.
+    expect(mergeParts(whole, [{ review: review([]), from: 0, to: 600_000 }]).ideas).toEqual(whole.ideas)
+  })
+})
+
 describe('an answer that can’t be used, and one that copies the form', () => {
   const EXAMPLES = ['4:05 | Brian | Launch > Venue | 1 | Three venues downtown are all under budget', "16:20 | Sam | Launch > Date | 1 | The launch moved from May 12 to June 2, because invitations couldn't go out in time"]
   const GOOD = 'Title: Video models\nIdeas:\n- 3:02 | Jo | Models | 1 | The newest model follows a prompt to the letter\n'
@@ -514,6 +628,36 @@ describe('an answer that can’t be used, and one that copies the form', () => {
     const copied = await reviewFrom(async () => (m++, `Ideas:\n- ${EXAMPLES[0]}\nNotes:\n- ${EXAMPLES[1]}`), EXAMPLES)
     expect(m).toBe(2)
     expect(copied.review).toBeNull()
+  })
+
+  it('leaves out every line that still has one of the form’s slots in it', () => {
+    const FORM = ['Title: <a few words saying what the meeting was about>', '- Voice 2 = <their name>', '- 12:30 = <who said that line>', '- Decision: <what was agreed>', '- Blocker: <what is in the way> | <who raised it>', '- <time> | <who> | <subject> > <topic> | <1, 2 or 3> | <the point they made, as a whole sentence>', '<three to six sentences making sense of the meeting for someone who wasn’t there>']
+    const reply = [
+      'Title: <a few words saying what the meeting was about>',
+      'Speakers:',
+      '- Voice 2 = <their name>',
+      '- Voice 3 = Jo',
+      '- 12:30 = <Who said that line>',
+      'Outcomes:',
+      '- Decision: <what was agreed>',
+      '- Decision: Ship the newest model on Friday',
+      '- Blocker: <what is in the way> | Jo',
+      'Ideas:',
+      '- <time> | <who> | <subject> > <topic> | <1, 2 or 3> | <the point they made, as a whole sentence>',
+      '- 3:02 | Jo | <subject> > Prompts | 1 | Copied half way: a slot is still in it',
+      '- 3:02 | Jo | Models > Prompts | 1 | The newest model follows a prompt to the letter, <unclear> and all',
+      'Summary:',
+      '<three to six sentences making sense of the meeting for someone who wasn’t there>',
+      'The newest model ships on Friday.',
+    ].join('\n')
+    const r = parseReview(withoutExamples(reply, FORM))
+    expect(r.title).toBeUndefined()
+    expect(r.renames).toEqual([{ from: 'Voice 3', to: 'Jo' }])
+    expect(r.lineWho).toEqual([])
+    expect(r.outcomes.map((o) => o.text)).toEqual(['Ship the newest model on Friday'])
+    // Angle brackets of the model's own are its words, not a slot.
+    expect(r.ideas.map((i) => i.text)).toEqual(['The newest model follows a prompt to the letter, <unclear> and all'])
+    expect(r.summary).toBe('The newest model ships on Friday.')
   })
 
   it('says what came back when an answer couldn’t be used', () => {

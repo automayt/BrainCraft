@@ -4,8 +4,8 @@ import { applyOps } from '../api/ops'
 import { emptyBoard } from '../model/board'
 import { IDEAS_TITLE, agendaOf, ideasOf } from '../model/meeting'
 import { fakeMeasure } from '../model/test-helpers'
-import { MEETING_AGENDA, MEETING_NOTE, MEETING_REVIEW } from './assistant'
-import { parseReview } from '../model/meetingReview'
+import { MEETING_AGENDA, MEETING_NOTE, MEETING_REVIEW, REVIEW_EXAMPLES } from './assistant'
+import { nothingIn, parseReview, withoutExamples } from '../model/meetingReview'
 
 describe('the agenda and the ideas to bring up, as the assistant is asked for them', () => {
   it('are asked for by the names and columns they’re read by', () => {
@@ -51,7 +51,13 @@ describe('the agenda and the ideas to bring up, as the assistant is asked for th
 
 describe('the review of a meeting, as the assistant is asked for it', () => {
   it('asks for the form the review is read in', () => {
-    for (const part of ['Title:', 'Speakers:', 'Outcomes:', 'Ideas:', 'Notes:', 'Summary:', 'Voice 2 = Sam', '12:30 = Brian', '| 1 |']) expect(MEETING_REVIEW).toContain(part)
+    for (const part of ['Title:', 'Speakers:', 'Outcomes:', 'Ideas:', 'Notes:', 'Summary:', 'Voice 2 = <their name>', '12:30 = <who said that line>', '| <subject> > <topic> | <1, 2 or 3> |']) expect(MEETING_REVIEW).toContain(part)
+    // The form shows the shape of a line and nothing that could pass for something said in a
+    // meeting: no made-up people, places or dates for a smaller model to write down as this one's.
+    expect(MEETING_REVIEW).toContain('Each <…> stands for what you write in its place')
+    expect(MEETING_REVIEW).not.toMatch(/\bBrian\b|\bSam\b|\bMay 12\b|\bJune 2\b|downtown|invitations/)
+    // Only the kinds of outcome that came up: a form with one line of each is not a request for one of each.
+    expect(MEETING_REVIEW).toContain('none of a kind there was none of')
     // Proposals are kept apart from what was agreed, and only what's clear names a voice.
     expect(MEETING_REVIEW).toContain('a Decision is only what was agreed')
     expect(MEETING_REVIEW).toContain('never guess')
@@ -78,16 +84,23 @@ describe('the review of a meeting, as the assistant is asked for it', () => {
     expect(MEETING_REVIEW.indexOf('\nSummary:\n')).toBeGreaterThan(MEETING_REVIEW.indexOf('\nIdeas:\n'))
   })
 
-  it('reads back the example it gives', () => {
-    const example = MEETING_REVIEW.slice(MEETING_REVIEW.indexOf('Title:'), MEETING_REVIEW.indexOf('\n\nSpeakers:'))
-    const r = parseReview(example)
+  it('reads back the form once its slots are filled in, and nothing of it copied as it is', () => {
+    const form = MEETING_REVIEW.slice(MEETING_REVIEW.indexOf('Title:'), MEETING_REVIEW.indexOf('\n\nSpeakers:'))
+    const fill: Record<string, string> = { '<time>': '4:05', '<who>': 'Brian', '<subject>': 'Launch', '<topic>': 'Venue', '<1, 2 or 3>': '1', '<their name>': 'Sam', '<who said that line>': 'Brian', '<who took it on>': 'Sam', '<when it\'s due>': 'Friday' }
+    const r = parseReview(form.replace(/<[^<>|\n]+>/g, (slot) => fill[slot] ?? slot.slice(1, -1)))
     expect(r.title).toBe('a few words saying what the meeting was about')
     expect(r.renames).toEqual([{ from: 'Voice 2', to: 'Sam' }])
     expect(r.lineWho).toEqual([{ at: 750_000, who: 'Brian' }])
     expect(r.outcomes.map((o) => o.kind)).toEqual(['update', 'decision', 'proposal', 'action', 'blocker', 'question'])
-    expect(r.ideas).toEqual([{ at: 245_000, who: 'Brian', path: ['Launch', 'Venue'], weight: 1, text: 'Three venues downtown are all under budget' }])
-    expect(r.notes).toEqual([{ at: 980_000, who: 'Sam', path: ['Launch', 'Date'], weight: 1, text: 'The launch moved from May 12 to June 2, because invitations couldn\'t go out in time' }])
+    expect(r.outcomes[3]).toEqual({ kind: 'action', text: 'what is to be done', who: 'Sam', when: 'Friday' })
+    expect(r.ideas).toEqual([{ at: 245_000, who: 'Brian', path: ['Launch', 'Venue'], weight: 1, text: 'the point they made, as a whole sentence' }])
+    expect(r.notes).toEqual([{ at: 245_000, who: 'Brian', path: ['Launch', 'Venue'], weight: 1, text: 'where it ended up and why, in a sentence or two' }])
     expect(r.summary).toBe('three to six sentences making sense of the meeting for someone who wasn\'t there')
+    // Every line of the form with a slot in it is one that's taken out when it comes back as it is.
+    expect(REVIEW_EXAMPLES).toEqual(form.split('\n').filter((l) => l.includes('<')))
+    expect(REVIEW_EXAMPLES).toHaveLength(12)
+    expect(nothingIn(parseReview(withoutExamples(form, REVIEW_EXAMPLES)))).toBe(true)
+    expect(parseReview(withoutExamples(form, REVIEW_EXAMPLES))).toEqual({ ideas: [], outcomes: [], renames: [], lineWho: [] })
   })
 })
 

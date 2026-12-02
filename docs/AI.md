@@ -408,9 +408,24 @@ the notes on the board as the meeting goes.
   the review that works lays the frame out as the first would have, still
   leaving alone what you changed by hand during the meeting.
 
-  A smaller model sometimes copies the idea and the note that the review's
-  form shows as examples into its answer, as though they'd been said. Those
-  two are taken back out, whatever time or name it put on them.
+  The review is built to come out usable on a smaller model too:
+
+  - The form it's asked for shows the shape of each line with slots
+    (`<who>`, `<subject> > <topic>`) and nothing that could pass for
+    something said. A form with a made-up idea and note in it had a smaller
+    model write those down as the meeting's own; any line that comes back
+    with a slot still in it is taken out.
+  - A line whose dividers were mixed up (`3:40 | Jo > Models > 1 | …`) is
+    read by its shape. An outcome that only says there was none ("No
+    blockers were raised") is left out.
+  - A review that leaves most of a long meeting out (fewer than one idea or
+    note for every four minutes, or nothing from half of it) isn't the end
+    of it: the meeting is gone through again in parts of about ten minutes,
+    each told the subjects named so far, and their ideas and notes go with
+    the first review's title, outcomes and summary. The message at the end
+    says so ("Gone through in 6 parts, because the model's first answer left
+    most of the meeting out"), and says when the model still wrote little.
+    A meeting under a quarter of an hour is never done this way.
 - **Detail.** The frame's **Detail** menu shows the mind map and the speaker
   timeline at **Important** (only what matters most), **Normal** or
   **Verbose** (every idea). A long meeting starts at Important. The
