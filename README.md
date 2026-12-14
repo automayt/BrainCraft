@@ -609,7 +609,9 @@ shares live exactly like a board.
   your other wikis.
 - **Page width:** the **↔** picker on a page's toolbar reads pages narrow,
   normal, wide (good for tables and boards shown on the page) or across the
-  whole window; this browser remembers it for every wiki.
+  whole window; this browser remembers it for every wiki. Everything on the
+  page follows it, text included: pick Narrow for lines of about 70
+  characters.
 - **Out as a web page or PDF:** **⋯ → Download wiki as a web page (.html)**
   gives every page in one file, with a contents list, links between pages that
   work, macros worked out and pictures of the boards it shows; **Print or save

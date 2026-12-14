@@ -44,9 +44,11 @@ Three typefaces, each with one job:
 Type scale for a wiki page (The Elements of Typographic Style's progression,
 rounded): body 17px with a 1.7 line height; headings in Inter (`--font-board`) at 17 / 21 / 26
 for h4 / h3 / h2, so headings and text are clearly two voices; the page title
-in Literata at 38px. Text lines stay under 70 characters; tables, code,
-columns and embedded boards may use the page's full width, all aligned on the
-same left edge.
+in Literata at 38px. Text runs the width of the page, as tables, code,
+columns and embedded boards do, all aligned on the same left edge. How wide
+the page is belongs to the reader (the ↔ picker): Narrow keeps lines to about
+70 characters, and nothing on the page holds to a width of its own when a
+wider one is picked.
 
 Themes swap tokens only. Besides dark, light and the two high-contrast themes,
 the **wall** pair tints the board instead of leaving it neutral: dark is a

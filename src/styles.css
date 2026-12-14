@@ -9759,8 +9759,8 @@ button.inbox-entry:focus-visible {
   padding-top: 0 !important;
 }
 
+/* As wide as the page, like everything else on it: the page's width is the reader's choice. */
 .live-text .cm-line {
-  max-width: 66ch;
   padding: 0;
 }
 
@@ -9882,7 +9882,6 @@ button.inbox-entry:focus-visible {
 
 /* A block with the caret in it, showing its Markdown. */
 .lv-source {
-  max-width: none !important;
   font-family: 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
   font-size: 14px;
   background: var(--surface);
@@ -11890,10 +11889,10 @@ button.inbox-entry:focus-visible {
   line-height: 1.7;
 }
 
-/* Lines of text stay under about 70 characters; tables, code, columns and boards may use the full width. */
-.wiki-page .md :is(p, ul, ol, blockquote, h2, h3, h4, h5, h6, .md-callout) {
-  max-width: 66ch;
-}
+/*
+ * Text runs the width of the page, as tables, code, columns and boards do: how wide that is is the
+ * reader's choice (the ↔ picker), and Narrow is the one that keeps lines to about 70 characters.
+ */
 
 .wiki-page .md :is(h2, h3, h4, h5, h6) {
   font-family: var(--font-board);
