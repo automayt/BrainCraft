@@ -27,7 +27,15 @@ export interface WikiHtmlOptions {
   now?: Date
   /** What the app is called, for the footer. */
   appName?: string
+  /**
+   * How wide a page reads, as in the app: a length in pixels ("1180px"), or "none" for the whole
+   * window. Default 860px, the app's Normal. Everything on a page is that wide, text included.
+   */
+  width?: string
 }
+
+/** The width given, when it's one a page can have; else the usual. */
+const pageWidth = (w: string | undefined) => (w === 'none' || (w !== undefined && /^\d{3,4}px$/.test(w)) ? w : '860px')
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const pageAnchor = (id: string) => `p-${id.replace(/[^\w-]/g, '')}`
@@ -239,7 +247,7 @@ const STYLE = `
 :root{color-scheme:light;--text:#1c1d22;--muted:#5d6270;--line:#dfe1e7;--soft:#f4f5f8;--accent:#2556cc;--paper:#ffffff}
 *{box-sizing:border-box}
 body{margin:0;background:var(--paper);color:var(--text);font:17px/1.7 Literata,Georgia,'Times New Roman',serif}
-.layout{display:grid;grid-template-columns:260px minmax(0,1fr);max-width:1180px;margin:0 auto}
+.layout{display:grid;grid-template-columns:260px minmax(0,1fr);margin:0 auto}
 nav.contents{position:sticky;top:0;align-self:start;max-height:100vh;overflow:auto;padding:28px 18px;font:14px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;border-right:1px solid var(--line)}
 nav.contents h2{font-size:15px;margin:0 0 10px}
 nav.contents ul{list-style:none;margin:0;padding-left:14px}nav.contents>ul{padding-left:0}
@@ -250,7 +258,6 @@ section.page{padding-bottom:40px;margin-bottom:40px;border-bottom:1px solid var(
 h1{font-size:38px;line-height:1.15;margin:4px 0 18px}
 h2,h3,h4,h5,h6{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;line-height:1.3;margin:1.6em 0 .5em}
 h2{font-size:26px}h3{font-size:21px}h4{font-size:17px}
-p,ul,ol,blockquote,.callout,h2,h3,h4,h5,h6{max-width:66ch}
 a{color:var(--accent)}
 code{font:.88em ui-monospace,Consolas,monospace;background:var(--soft);padding:1px 5px;border-radius:4px}
 pre{background:var(--soft);padding:12px 14px;border-radius:8px;overflow-x:auto}pre code{background:none;padding:0}
@@ -272,7 +279,7 @@ figcaption{font:13px system-ui,sans-serif;color:var(--muted);margin-top:4px}
 .muted{color:var(--muted)}
 footer{font:13px system-ui,sans-serif;color:var(--muted)}
 @media (max-width:760px){.layout{display:block}nav.contents{position:static;max-height:none;border-right:none;border-bottom:1px solid var(--line)}main{padding:20px 16px 60px}h1{font-size:30px}}
-@media print{nav.contents{display:none}.layout{display:block}main{padding:0}section.page{break-before:page;border:none;margin:0}section.page:first-of-type{break-before:auto}details{border:none}details>summary{list-style:none}a{color:inherit;text-decoration:none}}
+@media print{nav.contents{display:none}.layout{display:block;max-width:none}main{padding:0}section.page{break-before:page;border:none;margin:0}section.page:first-of-type{break-before:auto}details{border:none}details>summary{list-style:none}a{color:inherit;text-decoration:none}}
 `
 
 /** The wiki (or the chosen pages) as one self-contained web page. */
@@ -300,13 +307,16 @@ ${blocks(dropTitle(parseMarkdown(expandSynced(b, expandTextEmbeds(b, getBody(b, 
     })
     .join('\n')
   const title = esc(b.title || 'Wiki')
+  // The pages' column is as wide as asked, beside the contents list; on paper, as wide as the sheet.
+  const width = pageWidth(o.width)
+  const wide = `@media screen{.layout{max-width:${width === 'none' ? 'none' : `calc(260px + ${width})`}}}`
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title}</title>
-<style>${STYLE}</style>
+<style>${STYLE}${wide}</style>
 </head>
 <body>
 <div class="layout">

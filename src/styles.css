@@ -9744,6 +9744,9 @@ button.inbox-entry:focus-visible {
 }
 
 .live-text .cm-content {
+  /* Never wider than the page: a block that can't wrap (a long line of code, a wide table)
+     scrolls inside itself, where otherwise it would stretch every line of the page with it. */
+  min-width: 0;
   padding: 0 0 40px;
   caret-color: var(--text);
   white-space: pre-wrap;
@@ -9973,6 +9976,11 @@ button.inbox-entry:focus-visible {
   .page-editor.tab-preview {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     grid-template-areas: 'write preview' 'foot foot';
+  }
+  /* Written as it reads, a page has no preview beside it: one column, however wide the page. */
+  .page-editor.live {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'write' 'foot';
   }
   .page-editor-tabs {
     display: none;

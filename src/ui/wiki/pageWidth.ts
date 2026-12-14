@@ -23,6 +23,9 @@ export function loadPageWidth(): PageWidth {
   }
 }
 
+/** The width pages are read at here, as CSS: a length, or "none" for the whole window. */
+export const pageWidthCss = (): string => PAGE_WIDTHS.find((x) => x.id === loadPageWidth())?.css ?? '860px'
+
 /** Shows pages at `w` (and remembers it). */
 export function applyPageWidth(w: PageWidth, save = true) {
   const css = PAGE_WIDTHS.find((x) => x.id === w)?.css ?? '860px'

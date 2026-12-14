@@ -13,6 +13,7 @@ import type { Board } from '../model/types'
 import { wikiHtml } from '../model/wikiHtml'
 import type { Workspace } from '../store/workspace'
 import { appName } from '../store/brand'
+import { pageWidthCss } from './wiki/pageWidth'
 
 const dataUrl = (blob: Blob) =>
   new Promise<string>((ok, fail) => {
@@ -54,9 +55,9 @@ async function pictures(ws: Workspace, editor: EditorType, wiki: Board, pages?: 
   return out
 }
 
-/** The wiki (or the chosen pages) as one web page, pictures included. */
+/** The wiki (or the chosen pages) as one web page, pictures included, as wide as pages are read here. */
 export async function wikiPage(ws: Workspace, editor: EditorType, wiki: Board, pages?: string[]): Promise<string> {
-  return wikiHtml(wiki, { pages, webLink: (to) => ws.linkTo(to), pictures: await pictures(ws, editor, wiki, pages), appName: appName() })
+  return wikiHtml(wiki, { pages, webLink: (to) => ws.linkTo(to), pictures: await pictures(ws, editor, wiki, pages), appName: appName(), width: pageWidthCss() })
 }
 
 /** Prints the web page (the browser offers saving it as a PDF), from a frame nobody sees. */

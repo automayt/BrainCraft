@@ -97,4 +97,22 @@ describe('a wiki as a web page', () => {
     expect(pic).toContain('<img src="data:image/svg+xml')
     expect(pic).not.toContain('<script>x')
   })
+
+  it('reads as wide as asked, text and all', () => {
+    const w = build(emptyWiki('W'), [{ op: 'updatePage', page: 'Home', text: 'Some words.' }])
+    const rule = (html: string) => /@media screen\{\.layout\{max-width:([^}]+)\}\}/.exec(html)?.[1]
+    // The usual: the app's Normal page, beside the contents list.
+    expect(rule(wikiHtml(w, { now }))).toBe('calc(260px + 860px)')
+    expect(rule(wikiHtml(w, { now, width: '680px' }))).toBe('calc(260px + 680px)')
+    expect(rule(wikiHtml(w, { now, width: '1180px' }))).toBe('calc(260px + 1180px)')
+    expect(rule(wikiHtml(w, { now, width: 'none' }))).toBe('none')
+    // Anything else is not a width, and never reaches the page's styles.
+    for (const bad of ['', '12', '99999px', '50%', '860px}body{display:none', 'calc(1px)', 'NONE']) expect(rule(wikiHtml(w, { now, width: bad })), bad).toBe('calc(260px + 860px)')
+    const html = wikiHtml(w, { now, width: '1180px' })
+    // Nothing on a page holds to a narrower width of its own: text runs as wide as tables do.
+    expect(html).not.toMatch(/max-width:\s*\d+ch/)
+    expect([...html.matchAll(/[{;]max-width:([^;}]+)/g)].map((m) => m[1])).toEqual(['100%', 'none', 'calc(260px + 1180px)'])
+    // On paper the sheet is the width.
+    expect(html).toContain('@media print{nav.contents{display:none}.layout{display:block;max-width:none}')
+  })
 })

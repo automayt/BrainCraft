@@ -615,7 +615,9 @@ shares live exactly like a board.
 - **Out as a web page or PDF:** **⋯ → Download wiki as a web page (.html)**
   gives every page in one file, with a contents list, links between pages that
   work, macros worked out and pictures of the boards it shows; **Print or save
-  as PDF** prints it, each page on its own sheet (or just this page).
+  as PDF** prints it, each page on its own sheet (or just this page). The web
+  page reads at the width you have picked for pages; on paper the sheet is
+  the width.
 - **Protected pages:** **⋯ → Protect page…** keeps a page (and those under
   it) for the people who manage the wiki; on a server with accounts the
   server enforces it. See [docs/ACCOUNTS.md](docs/ACCOUNTS.md).
