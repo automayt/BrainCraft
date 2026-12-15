@@ -79,6 +79,24 @@ your BrainCraft server.
   same way and the model server can reuse its work. Only if that isn't
   enough is the oldest part summarised, in the background, keeping the last
   dozen exchanges word for word.
+- **A request never outgrows the model.** A summary can fail, come back
+  empty or fall behind, so two things hold without one:
+  - A spoken turn (Flowstate, MeetingNotes, Guided) sends the board and its
+    instructions along. Only the latest turn keeps them: hours of a meeting
+    carry one copy of the board, not one for every stretch.
+  - A conversation over the most it may hold loses its oldest exchanges
+    outright, with a line in their place saying so. If the model's server
+    still says it was sent too much ("maximum context length", "prompt is
+    too long"), the conversation is cut to a good deal less, asked again,
+    and held to that size for that model from then on. No error is shown
+    for it (at most **Making room…** for a moment).
+  - A request that fails leaves its words unanswered, and what's said next
+    joins them, so a model server that was down for a while gets what it
+    missed in one go when it's back. Before, each of those brought its own
+    copy of the board, the pile was never cut, and one failure in a long
+    meeting made every request after it fail too.
+  - A conversation that was already stuck this way gets going again by
+    itself the next time it's used.
 
 This is separate from [connecting an outside AI assistant over MCP](MCP.md),
 which suits Claude Desktop, Claude Code or Cursor. Both use the same tools
@@ -426,6 +444,12 @@ the notes on the board as the meeting goes.
     says so ("Gone through in 6 parts, because the model's first answer left
     most of the meeting out"), and says when the model still wrote little.
     A meeting under a quarter of an hour is never done this way.
+  - A meeting whose whole transcript is more than the model can read at
+    once (its server says so) is gone through in the same ten-minute parts
+    from the start, each giving its outcomes as well. The title and the
+    summary are then written from what the parts came to, which is far
+    shorter than what was said. The message says "Gone through in 40 parts,
+    because the meeting is more than the model can read at once".
 - **Detail.** The frame's **Detail** menu shows the mind map and the speaker
   timeline at **Important** (only what matters most), **Normal** or
   **Verbose** (every idea). A long meeting starts at Important. The

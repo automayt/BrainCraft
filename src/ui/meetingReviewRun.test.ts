@@ -273,6 +273,60 @@ Notes:
     expect(((await recordOf(ws, editor, frame)) as MeetingRecord).review!.ideas).toHaveLength(16)
     expect(editor.status).toBe('Reviewed “Q3 launch planning”: the overview, the mind map and the speaker timeline are made from it now')
   })
+
+  /** What a model's server says when the whole transcript is more than the model can take. */
+  const tooMuch = () => new Error("The model server returned an error (400): This model's maximum context length is 262144 tokens. However, you requested 8192 output tokens and your prompt contains at least 253953 input tokens. Please reduce the length of the input prompt.")
+
+  it('goes through a meeting the model can’t read at once in parts, then makes sense of the whole from what they came to', async () => {
+    const { editor, ws, frame } = await meeting(long)
+    answers.push(tooMuch(), `${part(0)}\nOutcomes:\n- Decision: Launch moves to May`, part(1), `${part(2)}\nOutcomes:\n- Action: Book the venue | Brian | 2026-11-20\n- Decision: Launch moves to May`, part(3), 'Title: Q3 launch planning\nSummary:\nThe launch moves to May and Brian books the venue.')
+    await reviewMeeting(ws, editor, frame, { arrange: true })
+    // Refused once, not asked the same again: four parts, then the whole from what they came to.
+    expect(asked).toBe(6)
+    expect(read[1]).toContain('[This is part 1 of 4 of the meeting: 0:00 to 9:40. Write Speakers, Outcomes, Ideas and Notes for this part alone, in the form you were given, and leave Title and Summary out.')
+    expect(read[1]).not.toContain('[10:00]')
+    // The closing reading has what the parts came to, and none of what was said.
+    expect(read[5]).toContain('it was gone through in 4 parts')
+    expect(read[5]).toContain('[8:00] Sam (Launch > Venue): Where part 1 ended up')
+    expect(read[5]).toContain('[38:00] Sam (Launch > Venue): Where part 4 ended up')
+    expect(read[5]).toContain('- Decision: Launch moves to May')
+    expect(read[5]).toContain('- Action: Book the venue | Brian | 2026-11-20')
+    expect(read[5]).toContain('[Write Title and Summary for the whole meeting from this')
+    expect(read[5]).not.toContain('What was said in line')
+    const review = ((await recordOf(ws, editor, frame)) as MeetingRecord).review!
+    expect(review.title).toBe('Q3 launch planning')
+    expect(review.summary).toBe('The launch moves to May and Brian books the venue.')
+    // What the parts settled, each once.
+    expect(review.outcomes.map((o) => o.text)).toEqual(['Launch moves to May', 'Book the venue'])
+    expect(review.ideas).toHaveLength(12)
+    expect(review.notes).toHaveLength(4)
+    expect(editor.status).toBe('Reviewed “Q3 launch planning”: the overview, the decisions table, the Actions board, the mind map and the speaker timeline are made from it now. Gone through in 4 parts, because the meeting is more than the model can read at once')
+    expect(staysUntilClosed(editor.status)).toBe(true)
+    expect(editor.reviewing.size).toBe(0)
+  })
+
+  it('still makes the views when the closing answer fails: the title and the summary are what’s missing', async () => {
+    const { editor, ws, frame } = await meeting(long)
+    answers.push(tooMuch(), part(0), part(1), part(2), part(3), new Error('The model server stopped with an error: out of memory'))
+    await reviewMeeting(ws, editor, frame, { arrange: true })
+    const review = ((await recordOf(ws, editor, frame)) as MeetingRecord).review!
+    expect(review.title).toBeUndefined()
+    expect(review.summary).toBeUndefined()
+    expect(review.ideas).toHaveLength(12)
+    expect(editor.status).toContain('Reviewed “Meeting”')
+    expect(editor.status).toContain('Gone through in 4 parts, because the meeting is more than the model can read at once')
+  })
+
+  it('says so when it can’t be read at once and the parts give nothing', async () => {
+    const { editor, ws, frame } = await meeting(long)
+    answers.push(tooMuch(), '', '', '', '')
+    await reviewMeeting(ws, editor, frame, { arrange: true })
+    expect(asked).toBe(5)
+    expect(editor.status).toBe('Couldn’t review the meeting: it’s more than the model can read at once, and going through it in parts gave nothing. Its notes are as they were')
+    expect(staysUntilClosed(editor.status)).toBe(true)
+    expect(views(editor, frame)).toEqual([])
+    expect(editor.reviewing.size).toBe(0)
+  })
 })
 
 describe('what a finished review says', () => {
@@ -287,6 +341,7 @@ describe('what a finished review says', () => {
     expect(reviewedLine('Q3', { did: ['the mind map'], kept: [], parts: 6, thin: true })).toBe('Reviewed “Q3”: the mind map is made from it now. The model wrote little about a meeting this long, even going through it in 6 parts: a more capable model would make more of it')
     expect(reviewedLine('Q3', { did: ['the mind map'], kept: [], parts: 0, thin: true })).toBe('Reviewed “Q3”: the mind map is made from it now. The model wrote little about a meeting this long, and going through it in parts got no more: a more capable model would make more of it')
     expect(reviewedLine('Q3', { did: ['the mind map'], kept: [], parts: 0, thin: false })).toBe('Reviewed “Q3”: the mind map is made from it now')
+    expect(reviewedLine('Q3', { did: ['the mind map'], kept: [], parts: 40, long: true })).toBe('Reviewed “Q3”: the mind map is made from it now. Gone through in 40 parts, because the meeting is more than the model can read at once')
   })
 
   it('stays for a problem or a finished review, and fades for the rest', () => {

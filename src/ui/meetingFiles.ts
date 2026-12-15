@@ -9,10 +9,11 @@ import type { Editor } from '../editor/Editor'
 import { MEETING_REVIEW, REVIEW_EXAMPLES } from '../ai/assistant'
 import { withBrief } from '../ai/brief'
 import { askOnce } from '../ai/once'
+import { clipped, saysTooLong } from '../ai/thread'
 import { getFile } from '../model/files'
 import { ALL_PICKS, type MeetingPicks, clock, howLong, joinFragments, transcriptText, unnamedVoice } from '../model/meeting'
 import { type MeetingRecord, readRecord } from '../model/meetingReplay'
-import { type Detail, DETAILS, type Review, cameBack, correctSpeakers, firstDetail, mergeParts, parseReview, partsOf, peopleOf, renameInReview, reviewFrom, thinReview, unfinished, withoutExamples } from '../model/meetingReview'
+import { type Detail, DETAILS, type Review, cameBack, correctSpeakers, digestOf, firstDetail, mergeParts, noReview, parseReview, partsOf, peopleOf, renameInReview, reviewFrom, thinReview, unfinished, withoutExamples } from '../model/meetingReview'
 import type { Id } from '../model/types'
 import type { Workspace } from '../store/workspace'
 
@@ -120,7 +121,7 @@ const listed = (names: readonly string[]) => (names.length > 2 ? `${names.slice(
  * someone had changed it by hand. A review takes minutes and is waited for elsewhere, so this
  * stays on screen until it's closed (see Toast).
  */
-export function reviewedLine(title: string, o: { did: readonly string[]; kept: readonly string[]; cut?: boolean; parts?: number; thin?: boolean }): string {
+export function reviewedLine(title: string, o: { did: readonly string[]; kept: readonly string[]; cut?: boolean; parts?: number; thin?: boolean; long?: boolean }): string {
   const made = o.did.length ? `: ${listed(o.did)} ${o.did.length > 1 ? 'are' : 'is'} made from it now` : o.kept.length ? '' : ': nothing in it needed changing'
   const left = o.kept.length ? `${made ? ';' : ':'} left ${listed(o.kept)} as you changed ${o.kept.length > 1 ? 'them' : 'it'}` : ''
   // An answer that still ran out of room may be missing the end of the meeting: said, not passed over.
@@ -129,7 +130,7 @@ export function reviewedLine(title: string, o: { did: readonly string[]; kept: r
   const little = o.thin
     ? `. The model wrote little about a meeting this long${o.parts ? `, even going through it in ${o.parts} part${o.parts > 1 ? 's' : ''}` : ', and going through it in parts got no more'}: a more capable model would make more of it`
     : o.parts
-      ? `. Gone through in ${o.parts} parts, because the model’s first answer left most of the meeting out`
+      ? `. Gone through in ${o.parts} parts, because ${o.long ? 'the meeting is more than the model can read at once' : 'the model’s first answer left most of the meeting out'}`
       : ''
   return `Reviewed “${title}”${made}${left}${short}${little}`
 }
@@ -143,19 +144,22 @@ const SUBJECTS_TOLD = 12
  * and told the subjects named so far, so that the parts put things under the same ones. The whole
  * review's title, outcomes and summary stand. A part that fails ends it, and what the parts before
  * it gave still counts; parts that give no more than the whole review had leave that as it was.
+ *
+ * `long`: the meeting is more than the model can read at once, so there is no review of the whole:
+ * the parts give what the meeting came to as well.
  */
-async function reviewInParts(ws: Workspace, editor: Editor, system: string, record: MeetingRecord, whole: Review): Promise<{ review: Review; parts: number }> {
+async function reviewInParts(ws: Workspace, editor: Editor, system: string, record: MeetingRecord, whole: Review, long = false): Promise<{ review: Review; parts: number }> {
   const chunks = partsOf(record.lines)
   if (chunks.length < 2) return { review: whole, parts: 0 }
   const points = (r: Review) => r.ideas.length + (r.notes?.length ?? 0)
   const subjects = new Set([...whole.ideas, ...(whole.notes ?? [])].map((i) => i.path[0]))
   const done: { review: Review; from: number; to: number }[] = []
   for (const [k, lines] of chunks.entries()) {
-    editor.setStatus(`The model’s review left most of the meeting out, so it’s being gone through in parts (${k + 1} of ${chunks.length})…`)
+    editor.setStatus(`${long ? 'The meeting is more than the model can read at once' : 'The model’s review left most of the meeting out'}, so it’s being gone through in parts (${k + 1} of ${chunks.length})…`)
     const from = lines[0].at
     const to = lines[lines.length - 1].at
     const named = [...subjects].slice(0, SUBJECTS_TOLD)
-    const note = `[This is part ${k + 1} of ${chunks.length} of the meeting: ${clock(from)} to ${clock(to)}. Write Speakers, Ideas and Notes for this part alone, in the form you were given, and leave Title, Outcomes and Summary out.${named.length ? ` Subjects named so far: ${named.join('; ')}. Put things under these where they fit, and name another only for something new.` : ''}]`
+    const note = `[This is part ${k + 1} of ${chunks.length} of the meeting: ${clock(from)} to ${clock(to)}. Write ${long ? 'Speakers, Outcomes, Ideas and Notes' : 'Speakers, Ideas and Notes'} for this part alone, in the form you were given, and leave ${long ? 'Title and Summary' : 'Title, Outcomes and Summary'} out.${named.length ? ` Subjects named so far: ${named.join('; ')}. Put things under these where they fit, and name another only for something new.` : ''}]`
     try {
       const said = await askOnce(ws.server, system, `${reviewText(record, lines)}\n\n${note}`, undefined, { use: 'review' })
       const review = parseReview(withoutExamples(said, REVIEW_EXAMPLES))
@@ -167,6 +171,21 @@ async function reviewInParts(ws: Workspace, editor: Editor, system: string, reco
   }
   const more = done.reduce((n, p) => n + points(p.review), 0) > points(whole)
   return more ? { review: mergeParts(whole, done), parts: done.length } : { review: whole, parts: 0 }
+}
+
+/**
+ * A meeting more than the model can read at once: gone through in parts, and then the whole is
+ * given its title and summary from what the parts came to (far shorter than what was said). Null
+ * when the parts gave nothing. A closing answer that fails leaves the title and the summary out.
+ */
+async function reviewLong(ws: Workspace, editor: Editor, system: string, record: MeetingRecord): Promise<{ review: Review; parts: number } | null> {
+  const parts = await reviewInParts(ws, editor, system, record, noReview(), true)
+  if (!parts.parts) return null
+  editor.setStatus('Putting the parts of the meeting together…')
+  const asked = `${reviewText(record, [])}[The meeting is more than can be read at once, so it was gone through in ${parts.parts} parts. What follows is what the parts came to, in order, in place of what was said.]\n\n${clipped(digestOf(parts.review), 80_000)}\n\n[Write Title and Summary for the whole meeting from this, in the form you were given, and leave Speakers, Outcomes, Ideas and Notes out.]`
+  const closing = await reviewFrom(() => askOnce(ws.server, system, asked, undefined, { use: 'review' }), REVIEW_EXAMPLES).catch(() => null)
+  const { title, summary } = closing?.review ?? {}
+  return { review: { ...parts.review, ...(title ? { title } : {}), ...(summary ? { summary } : {}) }, parts: parts.parts }
 }
 
 /**
@@ -202,11 +221,17 @@ export async function reviewMeeting(ws: Workspace, editor: Editor, frame: Id, o:
     const first = await reviewFrom(() => {
       cut = false
       return askOnce(ws.server, system, asked, undefined, { use: 'review', cut: () => (cut = true) })
-    }, REVIEW_EXAMPLES)
-    if (!first.review) return editor.setStatus(`Couldn’t review the meeting: asked twice, and ${cameBack(first.said)}. Its notes are as they were`)
+    }, REVIEW_EXAMPLES).catch((err: unknown) => {
+      // The model's server says the whole transcript is more than the model can take.
+      if (saysTooLong(err)) return null
+      throw err
+    })
+    if (first && !first.review) return editor.setStatus(`Couldn’t review the meeting: asked twice, and ${cameBack(first.said)}. Its notes are as they were`)
     // A review that leaves most of a long meeting out (a smaller model stops after a handful of
-    // points, or part way): the meeting is gone through in parts as well.
-    const whole = thinReview(first.review, got.lines) ? await reviewInParts(ws, editor, system, got, first.review) : { review: first.review, parts: 0 }
+    // points, or part way): the meeting is gone through in parts as well. One that couldn't be
+    // read at once is gone through in parts instead.
+    const whole = !first?.review ? await reviewLong(ws, editor, system, got) : thinReview(first.review, got.lines) ? await reviewInParts(ws, editor, system, got, first.review) : { review: first.review, parts: 0 }
+    if (!whole) return editor.setStatus('Couldn’t review the meeting: it’s more than the model can read at once, and going through it in parts gave nothing. Its notes are as they were')
     const review = whole.review
     // Who spoke, corrected once for everything.
     const fixed = correctSpeakers(got.lines, review)
@@ -235,7 +260,7 @@ export async function reviewMeeting(ws: Workspace, editor: Editor, frame: Id, o:
     if (out === null) return editor.setStatus('Couldn’t use the meeting’s review: its frame is gone')
     touchedThen.delete(frame)
     await saveRecord(ws, editor, frame, { ...got, v: 2, title, lines, review, picks })
-    editor.setStatus(reviewedLine(title, { ...out, cut, parts: whole.parts, thin: thinReview(review, got.lines) }))
+    editor.setStatus(reviewedLine(title, { ...out, cut, parts: whole.parts, thin: thinReview(review, got.lines), long: !first }))
   } catch (err) {
     editor.setStatus(`Couldn’t review the meeting (${(err as Error).message}); its notes are as they were`)
   } finally {

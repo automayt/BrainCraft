@@ -783,7 +783,8 @@ shares live exactly like a board.
 - **One conversation that follows you** between boards and wikis, kept with
   your account (or in this browser) between visits. Long conversations stay
   light: old copies of what it read are left out, and the oldest part is
-  summarised in the background when needed.
+  summarised in the background when needed. A request never outgrows the
+  model, however long a meeting runs.
 - **Across boards and wikis:** "make a wiki article from this board", "add
   this to the Trip wiki" or "turn this page into a board": it proposes the
   change for that board or wiki (or a new one), and you apply it from the chat

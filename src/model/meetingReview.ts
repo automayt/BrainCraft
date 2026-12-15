@@ -7,7 +7,7 @@
  * record, so they agree, and each idea leads back to when it was said.
  */
 
-import { unnamedVoice } from './meeting'
+import { clock, unnamedVoice } from './meeting'
 import type { OutlineNode } from './mindmap'
 import type { Item, TableData } from './types'
 
@@ -353,6 +353,21 @@ export function mergeParts(whole: Review, parts: readonly { review: Review; from
   const out: Review = { ...whole, ideas: ideas.length ? ideas.sort((a, b) => a.at - b.at) : whole.ideas, outcomes, renames, lineWho }
   if (notes.length) out.notes = notes
   return out
+}
+
+/** A review with nothing in it yet. */
+export const noReview = (): Review => ({ ideas: [], outcomes: [], renames: [], lineWho: [] })
+
+/**
+ * What a review found, as lines to read in place of the transcript: its notes (its ideas, when it
+ * has none) in order, each with its subject, then what the meeting came to. For a meeting too
+ * long to read at once, whose parts were reviewed one by one: the whole is made sense of from this.
+ */
+export function digestOf(r: Review): string {
+  const points = [...(r.notes?.length ? r.notes : r.ideas)].sort((a, b) => a.at - b.at)
+  const said = points.map((p) => `[${clock(p.at)}] ${p.who ?? 'Not sure who'} (${p.path.join(' > ')}): ${p.text}`)
+  const came = r.outcomes.map((o) => `- ${o.kind[0].toUpperCase()}${o.kind.slice(1)}: ${o.text}${o.who ? ` | ${o.who}` : ''}${o.when ? ` | ${o.when}` : ''}`)
+  return [said.join('\n'), came.length ? `What it came to:\n${came.join('\n')}` : ''].filter(Boolean).join('\n\n')
 }
 
 /** What an answer that couldn't be used was, briefly, for whoever has to find out why. */

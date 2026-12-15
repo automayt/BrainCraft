@@ -13,7 +13,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { OpError, type Op, applyOps, maskedIds } from '../api/ops'
 import type { Person } from '../model/timeTracking'
 import { OPS_GUIDE, TOOL_DEFS, type ToolHost, runTool } from '../api/tools'
-import { BUDGET, SUMMARY_SYSTEM, dropStale, sizeOf, summaryCut, transcript, withSummary } from './thread'
+import { BUDGET, SUMMARY_SYSTEM, clipped, dropStale, fit, saysTooLong, sizeOf, summaryCut, superseded, transcript, withSummary } from './thread'
 import { withBrief } from './brief'
 import { problemsWith } from './check'
 import { type Patch, diff } from '../collab/patch'
@@ -648,11 +648,14 @@ export class Assistant {
   /** Works through the conversation's last message with the model, step by step. */
   private async run(on: Callbacks, signal?: AbortSignal, live = false): Promise<void> {
     let jsonRetries = 0
+    let shrunk = 0
     // This step's tool results so far, kept if the request stops partway.
     let done: Anthropic.Beta.BetaToolResultBlockParam[] = []
     try {
       for (let step = 0; step < MAX_STEPS; step++) {
-        on.status(step === 0 ? 'Thinking…' : 'Working…')
+        on.status(shrunk ? 'Making room…' : step === 0 ? 'Thinking…' : 'Working…')
+        // Never more than the model can take, whatever the background summary has managed.
+        this.messages = fit(superseded(this.messages), this.room)
         let message: Awaited<ReturnType<Backend['turn']>>
         try {
           // The board's brief, if its people wrote one, comes after the assistant's own instructions.
@@ -663,6 +666,12 @@ export class Assistant {
           jsonRetries = 0
           this.tally(message.usage)
         } catch (err) {
+          // The model's server says this is more than the model can take: the oldest part goes,
+          // this conversation is held to less from here on, and it's asked again.
+          if (saysTooLong(err) && !signal?.aborted && shrunk++ < 4 && this.makeRoom()) {
+            step--
+            continue
+          }
           // Only a tool input that couldn't be parsed is worth re-asking; API errors go to the person.
           if (err instanceof Anthropic.APIError || err instanceof BackendError || signal?.aborted || jsonRetries++ >= 2) throw err
           continue
@@ -715,36 +724,67 @@ export class Assistant {
   /** Called when the conversation changes outside a turn (a summary arrived), to save it. */
   onChange?: () => void
   private summarising = false
+  /** Summaries in a row that failed or came back empty; after a few, no more are asked for. */
+  private summariesLost = 0
+  /** What a model's server has shown it can take, by the model it was (the conversation can move to another). */
+  private learnt: { label: string; room: number } | null = null
+  /**
+   * The most this conversation may hold when it's sent (characters): less, once the model's
+   * server has said it was sent too much.
+   */
+  private get room(): number {
+    return this.learnt && this.learnt.label === this.backend.label ? this.learnt.room : BUDGET.most
+  }
+
+  /**
+   * The model was sent more than it can take: holds the conversation to a good deal less than
+   * that from here on. False when there's nothing left to leave out (the latest exchange alone is
+   * too much).
+   */
+  private makeRoom(): boolean {
+    const size = sizeOf(this.messages)
+    const room = Math.floor(size * 0.6)
+    const smaller = fit(this.messages, room)
+    if (sizeOf(smaller) >= size) return false
+    this.learnt = { label: this.backend.label, room: Math.min(this.room, room) }
+    this.messages = smaller
+    return true
+  }
 
   /**
    * After each turn, keeps the conversation light without holding up the next one: old copies of
    * what was read are dropped (in batches, see ai/thread.ts), and if it's still long, the oldest
-   * part is summarised in the background.
+   * part is summarised in the background. Both come sooner for a model with less room.
    */
   maintain() {
-    if (!this.summarising && sizeOf(this.messages) > BUDGET.drop) this.messages = dropStale(this.messages, BUDGET.keepWhole)
-    if (!this.summarising && sizeOf(this.messages) > BUDGET.summarise) void this.summarise()
+    if (this.summarising) return
+    if (sizeOf(this.messages) > Math.min(BUDGET.drop, this.room * 0.4)) this.messages = dropStale(this.messages, BUDGET.keepWhole)
+    const long = Math.min(BUDGET.summarise, this.room * 0.7)
+    if (this.summariesLost < 3 && sizeOf(this.messages) > long) void this.summarise(long)
   }
 
-  private async summarise() {
+  private async summarise(long: number) {
     const cut = summaryCut(this.messages, BUDGET.keepWords)
-    if (cut === null) return
+    // Too little to be worth asking the model about: with little room, most of what there is
+    // are the latest exchanges, and a summary of one more each turn would double the requests.
+    if (cut === null || sizeOf(this.messages.slice(0, cut)) < long * 0.15) return
     const firstKept = this.messages[cut]
     this.summarising = true
     try {
-      const reply = await this.backend.turn(
-        { system: SUMMARY_SYSTEM, messages: [{ role: 'user', content: [{ type: 'text', text: `The earlier part of the conversation:\n\n${transcript(this.messages.slice(0, cut))}` }] }], tools: [] },
-        () => {},
-      )
+      // Never more than a summary can take either: of a very long part, its beginning and mostly its end.
+      const earlier = clipped(transcript(this.messages.slice(0, cut)), Math.min(BUDGET.summary, Math.floor(this.room * 0.5)))
+      const reply = await this.backend.turn({ system: SUMMARY_SYSTEM, messages: [{ role: 'user', content: [{ type: 'text', text: `The earlier part of the conversation:\n\n${earlier}` }] }], tools: [] }, () => {})
       this.tally(reply.usage)
       const text = reply.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n').trim()
       // Turns taken meanwhile were only added after it, so it still fits.
       if (text) {
+        this.summariesLost = 0
         this.messages = withSummary(this.messages, firstKept, text)
         this.onChange?.()
-      }
+      } else this.summariesLost++
     } catch {
-      // No summary this time; the conversation carries on as it was.
+      // No summary this time; the conversation carries on as it was (and is held to size without one).
+      this.summariesLost++
     } finally {
       this.summarising = false
     }
