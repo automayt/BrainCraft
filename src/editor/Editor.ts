@@ -390,7 +390,7 @@ export class Editor {
     ending: boolean
     picks: MeetingPicks | null
     hurry: boolean
-    recording: { file: File; done: number; length: number } | null
+    recording: { file: File; done: number; length: number; read?: number } | null
     resumed: { frame: Id; title: string } | null
   } | null = null
   /** Guided: Flowstate where the assistant asks questions to draw ideas out, mapping them as it goes. */
@@ -454,6 +454,16 @@ export class Editor {
     const m = this.meeting
     if (!m?.recording) return
     this.meeting = { ...m, recording: { ...m.recording, done, length } }
+    this.emit()
+  }
+
+  /** How much of a long recording has been looked through (0 to 1), before any of it is heard. */
+  meetingReading(part: number) {
+    const m = this.meeting
+    // Told a hundredth at a time: it's said many times a second.
+    const read = Math.round(part * 100) / 100
+    if (!m?.recording || m.recording.read === read) return
+    this.meeting = { ...m, recording: { ...m.recording, read } }
     this.emit()
   }
 

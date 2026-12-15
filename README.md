@@ -828,8 +828,8 @@ shares live exactly like a board.
   keep at the end (idea collage, Kanban, notes, speaker timeline), then
   reviews the whole transcript in the background into an overview of what
   was decided, proposed and set to do, a mind map and a timeline of who said
-  what, at the level of detail you choose. It can work from a recording, and
-  be played back to see how it grew. A meeting that ended can be carried on
+  what, at the level of detail you choose. It can work from a recording
+  (hours long, if need be), and be played back to see how it grew. A meeting that ended can be carried on
   from its frame (**Continue**): the same notes, transcript and frame go on,
   and the whole is reviewed again. Voices, once they have a name (given, or
   worked out by the assistant), are known in every meeting after, and a name

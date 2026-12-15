@@ -449,11 +449,24 @@ reads its sound and cuts it into phrases at the pauses; each goes to the
 server's speech to text like a phrase heard through the microphone, voices and
 all, only as fast as the notes keep up. The sign shows how far through it is;
 Space pauses. When it's all been read, you're asked what to keep, as at the
-end of a meeting. It needs the server's speech to text, and the whole
-recording is read into memory, so a few hours at most. A phrase whose answer
+end of a meeting. It needs the server's speech to text. A phrase whose answer
 doesn't come is asked for again (twice more, a little longer apart each
 time), and the server tries a dropped connection to speech to text once more
 itself, so one hiccup doesn't end the reading of a long recording.
+
+A recording of more than twenty minutes is read a stretch at a time, so its
+length doesn't matter: a browser decodes a sound file whole, and a few hours
+of sound is more than a tab is given (the file then "can't be read", or the
+tab closes). The app finds the sound's frames in the file itself (m4a, mp4
+and mov with AAC sound, mp3, wav), hands the browser five minutes of them at
+a time, each with a few frames before it that are then dropped so the join
+can't be heard, and keeps only the stretches it's working on. Only the sound
+is read from a video, never the picture. It looks through the whole recording
+once before it starts, to learn how loud speech is in it (the sign says
+"Reading… 40%"; a few seconds for each hour), then hears it from the start. A
+shorter recording, or one in another kind of file (webm, ogg, flac), is
+decoded whole as before; a long one of those says it's too long, and to save
+it as an m4a, mp3 or wav.
 
 **Carrying a meeting on.** A meeting that ended can go on, the next day or
 after a break: select its frame and press **Continue** (or Ctrl K → Continue

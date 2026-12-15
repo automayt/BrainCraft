@@ -189,8 +189,8 @@ interface MeetingProps {
   onPick: (p: MeetingPicks) => void
   people: number | null
   onPeople?: (n: number | null) => void
-  /** From a recording: its name, and how far through it is (ms). */
-  recording: { name: string; done: number; length: number } | null
+  /** From a recording: its name, how far through it is (ms), and before that how much of a long one has been looked through (0 to 1). */
+  recording: { name: string; done: number; length: number; read?: number } | null
   agenda: readonly AgendaItem[]
   /** Ideas worth bringing up, from this meeting and those left from earlier ones; and ticking one, or an agenda item. */
   ideas: readonly IdeaToRaise[]
@@ -378,7 +378,7 @@ function MeetingSign({ started, resumed, ending, picked, people, onPeople, liste
       {!ending &&
         (recording ? (
           <time title="How far through the recording">
-            {recording.length ? `${elapsed(0, recording.done)} of ${elapsed(0, recording.length)}` : 'Reading…'}
+            {recording.length ? `${elapsed(0, recording.done)} of ${elapsed(0, recording.length)}` : recording.read ? `Reading… ${Math.round(recording.read * 100)}%` : 'Reading…'}
           </time>
         ) : (
           <time>{elapsed(started, now)}</time>

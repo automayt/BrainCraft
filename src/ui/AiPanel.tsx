@@ -573,6 +573,7 @@ export function AiPanel({ onClose, flow = false, onFlow }: { onClose: () => void
       return { terms, said: said.slice(-3).join(' ') }
     },
     progress: (done, length) => editor.meetingProgress(done, length),
+    reading: (part) => editor.meetingReading(part),
     ended: () => editor.endMeeting(),
   })
   const follow = (to: LinkTarget | null, label: string) => {
@@ -792,7 +793,7 @@ export function AiPanel({ onClose, flow = false, onFlow }: { onClose: () => void
                 onPick: (p) => editor.pickMeeting(p),
                 people,
                 onPeople: talk.voicesOn ? setPeople : undefined,
-                recording: editor.meeting.recording && { name: editor.meeting.recording.file.name, done: editor.meeting.recording.done, length: editor.meeting.recording.length },
+                recording: editor.meeting.recording && { name: editor.meeting.recording.file.name, done: editor.meeting.recording.done, length: editor.meeting.recording.length, read: editor.meeting.recording.read },
                 agenda: agendaOf(editor.board, meetingItems(editor.board, editor.meeting.before)),
                 ideas: ideasOf(editor.board),
                 onTick: (table, row, on) => editor.tickMeetingRow(table, row, on),

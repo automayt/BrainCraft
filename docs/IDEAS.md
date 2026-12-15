@@ -507,8 +507,10 @@ frame. Next:
   from the speakers, so the voices model stays the way to tell people apart.
 - [ ] **Voices and accounts.** A remembered voice tied to a signed-in person,
   so their ideas carry their account (and their name changes with it).
-- [ ] **A recording too long for memory** (several hours of video): read it a
-  piece at a time instead of all at once.
+- [x] **A recording too long for memory** (several hours of sound or video):
+  read a stretch at a time instead of all at once (m4a, mp4, mp3, wav).
+- [ ] **A long recording in the other kinds of file** (webm, ogg, flac), a
+  stretch at a time too.
 - [ ] **Talk time.** How long each person spoke, on the transcript note.
 - [ ] **A topic's thread.** Click a topic in the speaker timeline's key to
   light up its ideas across every row and in the mind map.

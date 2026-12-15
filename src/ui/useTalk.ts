@@ -44,6 +44,8 @@ export interface TalkOptions {
   context?(): { terms: string; said: string }
   /** Reading a recording: how far through it is (ms). */
   progress?(done: number, length: number): void
+  /** How much of a recording has been looked through before it's heard (0 to 1). */
+  reading?(part: number): void
   /** A recording has all been heard. */
   ended?(): void
 }
@@ -481,18 +483,27 @@ export function useTalk(o: TalkOptions) {
         const was = Array.isArray(out.was) ? out.was.filter((m): m is [string, number] => Array.isArray(m) && m.length === 2 && typeof m[0] === 'string' && Number.isInteger(m[1]) && m[1] > 0) : []
         return { text: out.text ?? '', ...(phrase ? { phrase } : {}), ...(was.length ? { was } : {}), ...(typeof out.voice === 'number' ? { voice: out.voice } : {}), ...(name ? { name } : {}), ...(merged.length ? { merged } : {}), ...(out.unclear === true ? { unclear: true } : {}) }
       }
-      if (recording)
-        ear.current = await fileEar(
+      if (recording) {
+        const reading = await fileEar(
           recording,
           {
             transcribe,
             progress: (done, length) => latest.current.progress?.(done, length),
+            reading: (part) => turns.current === u && latest.current.reading?.(part),
+            // A long one takes a while to look through: stopped meanwhile, it isn't then begun.
+            stopped: () => turns.current !== u,
             // Enough waiting for the assistant's next turn: read on once it's taken.
             backlog: () => (turns.current?.waiting.length ?? 0) > 2500,
             ended: () => latest.current.ended?.(),
           },
           hearing,
         )
+        if (turns.current !== u) {
+          void reading.stop()
+          return
+        }
+        ear.current = reading
+      }
       // In a meeting people pause mid-sentence more: a longer pause ends a phrase, so it keeps its sense.
       else if (how === 'server')
         ear.current = await serverEar({ preview: !!serverPreviews, meeting: !!latest.current.meeting, removeEcho: echoRef.current, transcribe, ...(latest.current.meeting ? { pauseMs: 1000 } : {}) }, hearing)
