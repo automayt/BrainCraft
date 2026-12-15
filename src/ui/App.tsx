@@ -15,6 +15,7 @@ import { RunPanel, RunsDialog } from './RunPanel'
 import { MeetingReplay } from './MeetingReplay'
 import { continueMeeting, playMeeting } from './meetingFiles'
 import { MeetingPeopleDialog } from './MeetingPeople'
+import { VoicesDialog } from './voices/VoicesDialog'
 import { Editor } from '../editor/Editor'
 import * as B from '../model/board'
 import { emptyBoard } from '../model/board'
@@ -91,6 +92,7 @@ function App({ ws }: { ws: Workspace }) {
   const [importTab, setImportTab] = useState<'import' | 'export'>('import')
   const [runsFor, setRunsFor] = useState<number | null>(null)
   const [peopleOf, setPeopleOf] = useState<number | null>(null)
+  const [voicesOpen, setVoicesOpen] = useState(false)
   const [bridge] = useState(() => new Bridge(ws))
   const [, setBridgeVersion] = useState(0)
   const [menu, setMenu] = useState<ContextMenuState | null>(null)
@@ -172,6 +174,7 @@ function App({ ws }: { ws: Workspace }) {
     replayMeeting: (frame, at) => void playMeeting(ws, editor, frame, at),
     continueMeeting: (frame) => void continueMeeting(ws, editor, frame, (on, o) => ui.flow(on, o)),
     openMeetingPeople: (frame) => setPeopleOf(frame),
+    openVoices: ws.server ? () => setVoicesOpen(true) : undefined,
     ai: bridge,
     menu,
     openMenu: setMenu,
@@ -583,6 +586,7 @@ function App({ ws }: { ws: Workspace }) {
           {dialog === 'divide' && <DivideDialog onClose={close} />}
           {dialog === 'brief' && <BriefDialog onClose={close} />}
           {peopleOf !== null && <MeetingPeopleDialog frame={peopleOf} onClose={() => setPeopleOf(null)} />}
+          {voicesOpen && <VoicesDialog onClose={() => setVoicesOpen(false)} />}
           <input
             ref={fileInput}
             type="file"

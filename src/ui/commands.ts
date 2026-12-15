@@ -136,6 +136,9 @@ export function commands(editor: Editor, ui: Ui): Command[] {
           { id: 'meeting-people', label: 'People in this meeting…', group: 'Board', aliases: 'rename speaker voice who name correct fix person people meeting', run: () => ui.openMeetingPeople(editor.single!.id) },
         ]
       : []),
+    ...(ui.openVoices
+      ? [{ id: 'voices', label: 'Remembered voices…', group: 'Board', aliases: 'voice voices speaker who said name rename forget join same person known recognise meeting notes profile', run: ui.openVoices }]
+      : []),
     { id: 'ai', label: 'Connect an AI assistant…', group: 'Board', aliases: 'mcp claude codex cursor llm agent pair', run: ui.openAi },
     { id: 'versions', label: 'Version history…', group: 'Board', aliases: 'restore backup undo older snapshot time', run: ui.openVersions },
     editor.board.sketch

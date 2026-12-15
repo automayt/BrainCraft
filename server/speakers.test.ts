@@ -750,7 +750,8 @@ describe('voices remembered by name', () => {
     const a = new VoiceBook({ save: (list) => (saved = list) })
     a.learn('Brian', print(3), 4)
     a.flush()
-    const b = new VoiceBook({ load: () => [...(saved as unknown[]), { name: 'Bad', sum: ['x'] }, { nope: 1 }, { name: '', sum: [1] }] })
+    const file = saved as { voices: unknown[] }
+    const b = new VoiceBook({ load: () => ({ ...file, voices: [...file.voices, { name: 'Bad', sum: ['x'] }, { nope: 1 }, { name: '', sum: [1] }, { name: 'Cut', parts: [{ id: 'm', heard: 2, sum: 'abc' }] }] }) })
     expect(b.list().map((v) => v.name)).toEqual(['Brian'])
     expect(b.best(print(3))!.name).toBe('Brian')
     expect(new VoiceBook({ load: () => 'not a list' }).list()).toEqual([])
@@ -913,7 +914,8 @@ describe('voices remembered by name', () => {
     a.learn('Sam', at(1, 0), 2, 'guess')
     a.learn('Priya', at(0, 1), 2)
     a.flush()
-    const b = new VoiceBook({ load: () => [...(saved as unknown[]), { name: 'Odd', sum: [1, 0, 0, 0], heard: 1, guessed: 'yes' }] })
+    const file = saved as { voices: unknown[] }
+    const b = new VoiceBook({ load: () => ({ ...file, voices: [...file.voices, { name: 'Odd', sum: [1, 0, 0, 0], heard: 1, guessed: 'yes' }] }) })
     expect(known(b)).toEqual(['Odd 1', 'Priya 2', 'Sam 2 (worked out)'])
     expect([b.unchecked('Sam'), b.unchecked('Priya'), b.unchecked('Nobody')]).toEqual([true, false, false])
     // Its name put right after a meeting: a person did that.

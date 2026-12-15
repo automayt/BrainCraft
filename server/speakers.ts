@@ -11,6 +11,12 @@
  * (`npm install sherpa-onnx-node`, which the app's package.json lists as optional).
  */
 
+import { createHash } from 'node:crypto'
+import { type VoiceBook, cleanName, cosine } from './voiceBook'
+
+export { VoiceBook, cleanName, voiceFile } from './voiceBook'
+export type { KnownVoice, Taught } from './voiceBook'
+
 /** Turns some sound into a voiceprint; null when there's too little to tell. */
 export interface Embedder {
   embed(samples: Float32Array, rate: number): Float32Array | null
@@ -205,6 +211,10 @@ interface Voice {
 }
 
 interface Talk {
+  /** A short name for the conversation that says nothing of who's in it or where: what a remembered voice keeps of it by. */
+  source: string
+  /** Who's running it, when the server knows people by account. */
+  by?: string
   at: number
   voices: Voice[]
   next: number
@@ -227,18 +237,6 @@ const unit = (v: Float32Array) => {
   for (const x of v) s += x * x
   const len = Math.sqrt(s) || 1
   return v.map((x) => x / len)
-}
-
-const cosine = (a: Float32Array, b: Float32Array) => {
-  let dot = 0
-  let aa = 0
-  let bb = 0
-  for (let k = 0; k < a.length; k++) {
-    dot += a[k] * b[k]
-    aa += a[k] * a[k]
-    bb += b[k] * b[k]
-  }
-  return dot / (Math.sqrt(aa * bb) || 1)
 }
 
 /** Settings given as undefined (an unset environment variable) keep their defaults. */
@@ -329,7 +327,9 @@ export class Voices {
   nameOf(conversation: string, n: number): string | null {
     const talk = this.talks.get(conversation)
     const v = talk?.voices.find((x) => x.n === n)
-    return (v && talk ? this.person(talk, v).name : undefined) ?? null
+    const name = v && talk ? this.person(talk, v).name : undefined
+    // (What a remembered voice has been renamed to since, in the Voices window.)
+    return name ? (this.o.book?.nameNow(name) ?? name) : null
   }
 
   /** The voice a voice is counted as: itself, or the one a person said it's the same as. */
@@ -355,7 +355,7 @@ export class Voices {
       keep.taught = drop.taught
       keep.guessed = drop.guessed
       keep.recalled = drop.recalled
-    } else this.untaught(drop)
+    } else this.untaught(talk, drop)
     drop.name = undefined
     drop.taught = undefined
     drop.guessed = undefined
@@ -381,47 +381,52 @@ export class Voices {
     const v = found && talk ? this.person(talk, found) : undefined
     const clean = cleanName(name)
     const book = this.o.book
-    if (!v || !clean) return false
+    if (!talk || !v || !clean) return false
     if (v.name?.toLowerCase() === clean.toLowerCase()) {
       // Said by a person now: it's no longer only worked out.
       if (!guessed && (v.guessed || book?.unchecked(clean))) {
         v.guessed = undefined
-        if (v.taught) book?.check(clean)
-        else this.teach(v)
+        if (v.taught) book?.check(clean, talk.by)
+        else this.teach(talk, v)
       }
       return true
     }
     if (guessed) {
       if (v.name && !v.guessed) return true
-      this.untaught(v)
+      this.untaught(talk, v)
       v.name = clean
       v.guessed = true
       v.recalled = undefined
-      this.teach(v)
+      this.teach(talk, v)
       return true
     }
     // Known from another meeting by a name nobody ever checked, and it was wrong: all that's
     // remembered under it is this voice (it was recognised by it), so all of it goes to the right name.
-    if (v.recalled && v.name && v.taught && book?.unchecked(v.name) && book.rename(v.name, clean)) {
+    if (v.recalled && v.name && v.taught && book?.unchecked(v.name) && book.rename(v.name, clean, talk.by)) {
       v.name = clean
       v.recalled = undefined
       return true
     }
-    this.untaught(v)
+    this.untaught(talk, v)
     v.name = clean
     v.guessed = undefined
     v.recalled = undefined
-    this.teach(v)
+    this.teach(talk, v)
     return true
   }
 
-  private untaught(v: Voice) {
-    if (v.name && v.taught) this.o.book?.unlearn(v.name, v.taught.sum, v.taught.heard)
+  /** Where a conversation's voices are heard, for what's remembered of them. */
+  private heardIn(talk: Talk) {
+    return { source: talk.source, ...(talk.by ? { by: talk.by } : {}) }
+  }
+
+  private untaught(talk: Talk, v: Voice) {
+    if (v.name && v.taught) this.o.book?.unlearn(v.name, v.taught.sum, v.taught.heard, this.heardIn(talk))
     v.taught = undefined
   }
 
   /** All of a named voice so far goes to its name. */
-  private teach(v: Voice) {
+  private teach(talk: Talk, v: Voice) {
     const book = this.o.book
     if (!v.name || !book) return
     if (v.guessed) {
@@ -430,7 +435,7 @@ export class Voices {
       const alike = book.alike(v.name, v.sum)
       if (alike !== null && alike < this.o.same) return
     }
-    book.learn(v.name, v.sum, v.heard, v.guessed ? 'guess' : v.recalled ? 'more' : 'hand')
+    book.learn(v.name, v.sum, v.heard, v.guessed ? 'guess' : v.recalled ? 'more' : 'hand', this.heardIn(talk))
     v.taught = { sum: Float32Array.from(v.sum), heard: v.heard }
   }
 
@@ -442,10 +447,10 @@ export class Voices {
     const best = book.best(v.sum)
     if (!best || best.score < this.o.recall) return
     // Two voices in one meeting can't both be them: the likelier one already has the name.
-    if (talk.voices.some((w) => w !== v && w.name?.toLowerCase() === best.name.toLowerCase())) return
+    if (talk.voices.some((w) => w !== v && w.name && book.nameNow(w.name).toLowerCase() === best.name.toLowerCase())) return
     v.name = best.name
     v.recalled = true
-    this.teach(v)
+    this.teach(talk, v)
   }
 
   /**
@@ -453,17 +458,19 @@ export class Voices {
    * are in the conversation, when the app knows. `phrase`: the app's name for this phrase, so that
    * if its voice only becomes known later (someone new, once they're heard again), the app can be
    * told which phrase that was (see `placed`). `self`: how alike the phrase is to itself, when
-   * it's long enough to say (see `selfAlike`).
+   * it's long enough to say (see `selfAlike`). `by`: who's running the conversation, when the
+   * server knows people by account (kept with what's remembered of its voices).
    */
-  place(conversation: string, print: Float32Array, seconds: number, people?: number | null, phrase?: string, self?: number | null): number | null {
+  place(conversation: string, print: Float32Array, seconds: number, people?: number | null, phrase?: string, self?: number | null, by?: string): number | null {
     const now = this.o.now()
     this.forget(now)
     let talk = this.talks.get(conversation)
     if (!talk) {
-      talk = { at: now, voices: [], next: 1, people: null, merged: [], placed: [], selves: [] }
+      talk = { source: createHash('sha256').update(conversation).digest('base64url').slice(0, 10), at: now, voices: [], next: 1, people: null, merged: [], placed: [], selves: [] }
       this.talks.set(conversation, talk)
     }
     talk.at = now
+    if (by) talk.by = by
     if (typeof self === 'number' && Number.isFinite(self)) {
       talk.selves.push(self)
       if (talk.selves.length > SELVES) talk.selves.shift()
@@ -540,7 +547,7 @@ export class Voices {
     v.at = now
     // Someone known: this phrase is more of what they sound like.
     if (v.name && v.taught && this.o.book) {
-      this.o.book.learn(v.name, p, 1, 'more')
+      this.o.book.learn(v.name, p, 1, 'more', this.heardIn(talk))
       for (let i = 0; i < p.length; i++) v.taught.sum[i] += p[i]
       v.taught.heard++
     }
@@ -567,7 +574,7 @@ export class Voices {
         keep.taught = drop.taught
         keep.guessed = drop.guessed
         keep.recalled = drop.recalled
-      } else this.untaught(drop)
+      } else this.untaught(talk, drop)
       for (let i = 0; i < keep.sum.length; i++) keep.sum[i] += drop.sum[i]
       keep.heard += drop.heard
       keep.at = now
@@ -595,162 +602,3 @@ export class Voices {
     }
   }
 }
-
-/** A voice remembered by name, across meetings: the running total of its voiceprints. */
-export interface KnownVoice {
-  name: string
-  sum: number[]
-  heard: number
-  updated: number
-  /** The name was worked out by the assistant, and nobody has checked it. */
-  guessed?: boolean
-}
-
-/** How a name comes by more of its voice: a person named it, the assistant worked it out, or it's more of a voice already known. */
-export type Taught = 'hand' | 'guess' | 'more'
-
-/**
- * The voices this server knows by name. Naming a voice in one meeting teaches it here (and so does
- * the assistant working out whose it is), and from then on that voice is recognised in every
- * meeting: the voice is who someone is. Kept in a file (see server.ts); each remembered voice can
- * be forgotten.
- */
-export class VoiceBook {
-  private people = new Map<string, { name: string; sum: Float32Array; heard: number; updated: number; guessed?: boolean }>()
-  private timer: ReturnType<typeof setTimeout> | null = null
-
-  private o: { load?: () => unknown; save?: (list: KnownVoice[]) => void; now?: () => number; saveAfterMs?: number }
-
-  constructor(o: VoiceBook['o'] = {}) {
-    this.o = o
-    let got: unknown = []
-    try {
-      got = o.load?.() ?? []
-    } catch {
-      got = []
-    }
-    if (!Array.isArray(got)) return
-    for (const v of got as KnownVoice[]) {
-      const name = typeof v?.name === 'string' ? cleanName(v.name) : ''
-      if (!name || !Array.isArray(v.sum) || !v.sum.length || v.sum.length > 4096 || !v.sum.every((x) => Number.isFinite(x))) continue
-      this.people.set(name.toLowerCase(), { name, sum: Float32Array.from(v.sum), heard: Math.max(1, Math.floor(Number(v.heard) || 1)), updated: Number(v.updated) || 0, ...(v.guessed === true ? { guessed: true } : {}) })
-    }
-  }
-
-  /** How alike a voiceprint (or a total of them) is to the voice remembered by a name; null when there's none. */
-  alike(name: string, print: Float32Array): number | null {
-    const p = this.people.get(cleanName(name).toLowerCase())
-    return p && p.sum.length === print.length ? cosine(p.sum, print) : null
-  }
-
-  /** The name is remembered, but only as worked out by the assistant: nobody has checked it. */
-  unchecked(name: string): boolean {
-    return !!this.people.get(cleanName(name).toLowerCase())?.guessed
-  }
-
-  /** A person says the name is right. False when there's no such voice. */
-  check(name: string): boolean {
-    const p = this.people.get(cleanName(name).toLowerCase())
-    if (!p) return false
-    if (p.guessed) {
-      p.guessed = undefined
-      this.changed()
-    }
-    return true
-  }
-
-  /** The remembered voice a voiceprint (or a total of them) is most like, and how alike (cosine). */
-  best(print: Float32Array): { name: string; score: number } | null {
-    let out: { name: string; score: number } | null = null
-    for (const p of this.people.values()) {
-      if (p.sum.length !== print.length) continue
-      const score = cosine(p.sum, print)
-      if (!out || score > out.score) out = { name: p.name, score }
-    }
-    return out
-  }
-
-  /**
-   * Adds what a voice sounds like to a name (a total of `heard` unit voiceprints). `how`: named by
-   * a person (the name is then checked), worked out by the assistant (a new name is unchecked; one
-   * already remembered stays as it was), or more of a voice already known (as it was).
-   */
-  learn(name: string, sum: Float32Array, heard: number, how: Taught = 'hand') {
-    const clean = cleanName(name)
-    if (!clean || heard <= 0) return
-    const key = clean.toLowerCase()
-    const p = this.people.get(key)
-    if (p && p.sum.length !== sum.length) return
-    const now = (this.o.now ?? Date.now)()
-    if (!p) this.people.set(key, { name: clean, sum: Float32Array.from(sum), heard, updated: now, ...(how === 'guess' ? { guessed: true } : {}) })
-    else {
-      for (let i = 0; i < sum.length; i++) p.sum[i] += sum[i]
-      p.heard += heard
-      p.updated = now
-      if (how === 'hand') p.guessed = undefined
-    }
-    this.changed()
-  }
-
-  /** Takes back what was taught to a name by mistake (a voice that turned out to be someone else). */
-  unlearn(name: string, sum: Float32Array, heard: number) {
-    const key = cleanName(name).toLowerCase()
-    const p = this.people.get(key)
-    if (!p || p.sum.length !== sum.length) return
-    if (p.heard - heard <= 0) this.people.delete(key)
-    else {
-      for (let i = 0; i < sum.length; i++) p.sum[i] -= sum[i]
-      p.heard -= heard
-    }
-    this.changed()
-  }
-
-  /** Forgets a voice; false when there's none by that name. */
-  forget(name: string): boolean {
-    const gone = this.people.delete(cleanName(name).toLowerCase())
-    if (gone) this.changed()
-    return gone
-  }
-
-  /**
-   * A remembered voice called by another name (a name corrected after a meeting); a name another
-   * remembered voice has makes them one. False when there's none by the old name.
-   */
-  rename(from: string, to: string): boolean {
-    const key = cleanName(from).toLowerCase()
-    const name = cleanName(to)
-    const p = this.people.get(key)
-    if (!p || !name) return false
-    const into = this.people.get(name.toLowerCase())
-    this.people.delete(key)
-    // A person put the name right: it's checked.
-    if (into && into !== p && into.sum.length === p.sum.length) {
-      for (let i = 0; i < p.sum.length; i++) into.sum[i] += p.sum[i]
-      into.heard += p.heard
-      into.updated = (this.o.now ?? Date.now)()
-      into.guessed = undefined
-    } else this.people.set(name.toLowerCase(), { name, sum: p.sum, heard: p.heard, updated: (this.o.now ?? Date.now)() })
-    this.changed()
-    return true
-  }
-
-  list(): { name: string; heard: number; updated: number; guessed?: boolean }[] {
-    return [...this.people.values()].map((p) => ({ name: p.name, heard: p.heard, updated: p.updated, ...(p.guessed ? { guessed: true } : {}) })).sort((a, b) => a.name.localeCompare(b.name))
-  }
-
-  /** Writes it all down now (and stops waiting to). */
-  flush() {
-    if (this.timer) clearTimeout(this.timer)
-    this.timer = null
-    this.o.save?.([...this.people.values()].map((p) => ({ name: p.name, sum: Array.from(p.sum, (x) => Math.round(x * 1e5) / 1e5), heard: p.heard, updated: p.updated, ...(p.guessed ? { guessed: true } : {}) })))
-  }
-
-  private changed() {
-    if (!this.o.save || this.timer) return
-    this.timer = setTimeout(() => this.flush(), this.o.saveAfterMs ?? 3000)
-    ;(this.timer as { unref?: () => void }).unref?.()
-  }
-}
-
-/** A person's name as kept: one line, no brackets, at most 40 characters. */
-export const cleanName = (name: string) => name.replace(/[[\]\n\r]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40)

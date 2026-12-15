@@ -473,10 +473,59 @@ export function openApiSpec(o: SpecOptions) {
     add('/api/ai/openai/chat/completions', 'post', { tags: ['AI'], summary: 'Chat completions from this server’s OpenAI-compatible model server', operationId: 'aiChat', security: aiAuth, requestBody: { required: true, ...json({ type: 'object' }) }, responses: { '200': ok('The model’s answer') } })
   if (o.ai.transcribe) {
     add('/api/ai/transcribe', 'post', { tags: ['AI'], summary: 'Turn a recording into words, for talking to the assistant (any browser)', operationId: 'aiTranscribe', security: aiAuth, parameters: [query('lang', 'The speaker’s language, such as en-US'), query('voices', 'A name for the conversation (6–40 letters, digits, - or _): with a speaker model on the server, a WAV recording also says which voice in it said this'), query('people', 'How many people are in the conversation, when known: never more voices than that'), query('phrase', 'Your own name for this phrase (up to 24 letters, digits, - or _): when its voice only becomes known later, a later reply says so in "was"'), { name: 'X-Transcribe-Terms', in: 'header', description: 'URI-encoded, up to 300 characters: the names and terms in use, passed on at the end of the prompt so they come out spelled right', schema: { type: 'string' } }, { name: 'X-Transcribe-Context', in: 'header', description: 'URI-encoded: what was said just before, passed on as the start of the prompt (800 characters with the terms) so each phrase is heard in context. An answer that only says what it was given, or a short one the endpoint wasn’t sure of, is asked for once more with no prompt', schema: { type: 'string' } }], requestBody: { required: true, content: { 'audio/webm': { schema: { type: 'string', format: 'binary' } }, 'audio/ogg': { schema: { type: 'string', format: 'binary' } }, 'audio/mp4': { schema: { type: 'string', format: 'binary' } }, 'audio/wav': { schema: { type: 'string', format: 'binary' } } } }, responses: { '200': ok('What was said (words it wasn’t sure of marked "[unclear: …]", with "unclear": true), and (with "voices") which voice said it: 1, 2… in the order they were first heard, and "name", who that voice is once it has been named; "merged" lists voices since found to be one person, each as [the later one, the one it went into]', { type: 'object', properties: { text: { type: 'string' }, unclear: { type: 'boolean' }, voice: { type: 'integer', minimum: 1 }, name: { type: 'string' }, merged: { type: 'array', items: { type: 'array', items: { type: 'integer', minimum: 1 }, minItems: 2, maxItems: 2 } } } }) } })
-    add('/api/ai/voices', 'get', { tags: ['AI'], summary: 'The voices this server remembers by name (with a speaker model)', operationId: 'aiVoices', security: aiAuth, responses: { '200': ok('The voices', { type: 'object', properties: { voices: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, heard: { type: 'integer' }, updated: { type: 'integer' }, guessed: { type: 'boolean', description: 'The assistant worked the name out, and nobody has checked it' } } } } } }) } })
-    add('/api/ai/voices', 'post', { tags: ['AI'], summary: 'Name a voice in a conversation, and remember it by that name in every meeting after; or, with "same", say two voices in it are one person', operationId: 'aiNameVoice', security: aiAuth, parameters: [query('voices', 'The conversation, as sent to /api/ai/transcribe', { type: 'string' }, true)], requestBody: { required: true, ...json({ type: 'object', properties: { voice: { type: 'integer', minimum: 1 }, name: { type: 'string', maxLength: 40 }, guess: { type: 'boolean', description: 'The name was worked out from what was said, not given by a person: remembered as one nobody has checked, and never in place of a name a person gave' }, same: { type: 'integer', minimum: 1, description: 'Instead of a name: the voice this one is the same person as (one person heard as two). What is heard in either sound is that voice from then on' } }, required: ['voice'] }) }, responses: { '200': ok('Named: the voice, and what it is called now') } })
-    add('/api/ai/voices', 'delete', { tags: ['AI'], summary: 'Forget a remembered voice', operationId: 'aiForgetVoice', security: aiAuth, parameters: [query('name', 'Whose voice', { type: 'string' }, true)], responses: { '200': ok('Forgotten') } })
-    add('/api/ai/voices', 'patch', { tags: ['AI'], summary: 'Correct a remembered voice’s name (a name another remembered voice has makes them one)', operationId: 'aiRenameVoice', security: aiAuth, parameters: [query('name', 'The name it has now', { type: 'string' }, true)], requestBody: { required: true, ...json({ type: 'object', properties: { name: { type: 'string', maxLength: 40 } }, required: ['name'] }) }, responses: { '200': ok('Renamed') } })
+    add('/api/ai/voices', 'get', {
+      tags: ['AI'],
+      summary: 'The voices this server remembers by name (with a speaker model): each with the meetings it was heard in and the voices it sounds like, what can still be put back, and the latest changes. With "file", the voices as a file to keep or take to another server (admins, with accounts)',
+      operationId: 'aiVoices',
+      security: aiAuth,
+      parameters: [query('file', 'Any value: the voices as a file')],
+      responses: {
+        '200': ok('The voices', {
+          type: 'object',
+          properties: {
+            voices: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  id: { type: 'string' },
+                  name: { type: 'string' },
+                  heard: { type: 'integer', description: 'Phrases heard of them, in all' },
+                  created: { type: 'integer' },
+                  updated: { type: 'integer' },
+                  guessed: { type: 'boolean', description: 'The assistant worked the name out, and nobody has checked it' },
+                  meetings: {
+                    type: 'array',
+                    description: 'The meetings they were heard in, the latest first',
+                    items: {
+                      type: 'object',
+                      properties: {
+                        id: { type: 'string', description: 'A short name for the meeting, to take it back by' },
+                        heard: { type: 'integer' },
+                        first: { type: 'integer' },
+                        at: { type: 'integer' },
+                        how: { type: 'string', enum: ['hand', 'guess', 'more'], description: 'Named there by a person, worked out there by the assistant, or known there from before' },
+                        by: { type: 'string', description: 'Who ran the meeting (with accounts)' },
+                        fits: { type: 'number', description: 'How alike what was heard there is to the rest of the voice' },
+                        odd: { type: 'boolean', description: 'So unlike the rest that it was likely someone else' },
+                      },
+                    },
+                  },
+                  alike: { type: 'array', description: 'Other remembered voices this one sounds like', items: { type: 'object', properties: { name: { type: 'string' }, score: { type: 'number' }, same: { type: 'boolean', description: 'Alike enough to be one person' } } } },
+                },
+              },
+            },
+            bin: { type: 'array', description: 'Forgotten, joined or taken back, and still to be put back', items: { type: 'object', properties: { id: { type: 'string' }, kind: { type: 'string', enum: ['forgot', 'joined', 'part'] }, at: { type: 'integer' }, by: { type: 'string' }, name: { type: 'string' }, heard: { type: 'integer' }, of: { type: 'string' }, until: { type: 'integer' } } } },
+            changes: { type: 'array', items: { type: 'object', properties: { at: { type: 'integer' }, by: { type: 'string' }, did: { type: 'string' }, name: { type: 'string' }, to: { type: 'string' } } } },
+            binDays: { type: 'integer' },
+            can: { type: 'object', properties: { files: { type: 'boolean' }, remove: { type: 'boolean' } } },
+          },
+        }),
+      },
+    })
+    add('/api/ai/voices', 'post', { tags: ['AI'], summary: 'Name a voice in a conversation, and remember it by that name in every meeting after; or, with "same", say two voices in it are one person. With "back" instead of "voices": put back something forgotten, joined or taken back. With "file": bring in a file of voices (admins, with accounts)', operationId: 'aiNameVoice', security: aiAuth, parameters: [query('voices', 'The conversation, as sent to /api/ai/transcribe'), query('back', 'What to put back: "binned" from the answer that took it away, or an id from the list’s "bin"'), query('file', 'Any value: the body is a file of voices')], requestBody: { required: true, ...json({ type: 'object', properties: { voice: { type: 'integer', minimum: 1 }, name: { type: 'string', maxLength: 40 }, guess: { type: 'boolean', description: 'The name was worked out from what was said, not given by a person: remembered as one nobody has checked, and never in place of a name a person gave' }, same: { type: 'integer', minimum: 1, description: 'Instead of a name: the voice this one is the same person as (one person heard as two). What is heard in either sound is that voice from then on' } }, required: ['voice'] }) }, responses: { '200': ok('Named: the voice, and what it is called now') } })
+    add('/api/ai/voices', 'delete', { tags: ['AI'], summary: 'Forget a remembered voice, or with "meeting" take back what one meeting taught of it (both can be put back for 30 days: see "binned" in the answer); or with "binned", delete something from the bin for good (admins, with accounts)', operationId: 'aiForgetVoice', security: aiAuth, parameters: [query('name', 'Whose voice'), query('meeting', 'One of the voice’s meetings (its id in the list)'), query('binned', 'An id from the list’s "bin"')], responses: { '200': ok('Forgotten') } })
+    add('/api/ai/voices', 'patch', { tags: ['AI'], summary: 'Correct a remembered voice’s name (a name another remembered voice has joins the two; the answer then has "joined" and "binned"), or with "checked" say a worked-out name is right', operationId: 'aiRenameVoice', security: aiAuth, parameters: [query('name', 'The name it has now', { type: 'string' }, true)], requestBody: { required: true, ...json({ type: 'object', properties: { name: { type: 'string', maxLength: 40 }, checked: { type: 'boolean' } } }) }, responses: { '200': ok('Renamed') } })
   }
   if (o.ai.command)
     add('/api/ai/command', 'post', { tags: ['AI'], summary: 'Run one of this server’s command-line agents once (Claude Code, Codex, or its own command)', operationId: 'aiCommand', security: aiAuth, parameters: [query('agent', 'Which agent: an id from /api/health’s aiAgents (default: the first)')], requestBody: { required: true, ...json({ type: 'object', properties: { prompt: { type: 'string' } }, required: ['prompt'] }) }, responses: { '200': ok('Its answer', { type: 'object', properties: { text: { type: 'string' } } }) } })

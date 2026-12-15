@@ -32,12 +32,12 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createServer as createTlsServer } from 'node:https'
-import { dirname, extname, join, normalize, resolve, sep } from 'node:path'
+import { basename, dirname, extname, join, normalize, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { AiGate, AiProxy } from './aiProxy'
 import { Transcriber } from './transcribe'
-import { type Embedder, VoiceBook, Voices, loadEmbedder } from './speakers'
+import { type Embedder, VoiceBook, Voices, loadEmbedder, voiceFile } from './speakers'
 import { CommandRunner, OpenAiProxy, programOf } from './aiProviders'
 import { agentsFromEnv } from './aiAgents'
 import { AccountBoards } from './accounts/boards'
@@ -413,18 +413,17 @@ if (SPEAKER_MODEL && TRANSCRIBE_URL)
   } catch (err) {
     log(`voices off: couldn't load the speaker model (${(err as Error).message}). Is sherpa-onnx-node installed, and BRAINCRAFT_SPEAKER_MODEL a model file?`)
   }
-/** Voices remembered by name across meetings (see VoiceBook), kept in DATA/voices.json. */
+/** Voices remembered by name across meetings (see voiceBook.ts), kept in DATA/voices.json. */
 const VOICES_FILE = join(DATA, 'voices.json')
-const voiceBook = embedder
-  ? new VoiceBook({
-      load: () => (existsSync(VOICES_FILE) ? JSON.parse(readFileSync(VOICES_FILE, 'utf8')) : []),
-      save: (list) => {
-        const tmp = `${VOICES_FILE}.tmp`
-        writeFileSync(tmp, JSON.stringify(list))
-        renameSync(tmp, VOICES_FILE)
-      },
-    })
-  : null
+/** A name for the speaker model in use: voiceprints made by another mean nothing to it. */
+const speakerModelName = () => {
+  try {
+    return `${basename(SPEAKER_MODEL)} (${statSync(SPEAKER_MODEL).size} bytes)`
+  } catch {
+    return basename(SPEAKER_MODEL)
+  }
+}
+const voiceBook = embedder ? new VoiceBook({ ...voiceFile(VOICES_FILE, log, Date.now, speakerModelName()), model: speakerModelName() }) : null
 /**
  * Who said what: how alike is alike starts from BRAINCRAFT_SPEAKER_THRESHOLD, admins can change it
  * (Admin → Meetings), and it's fitted to each meeting's own sound unless BRAINCRAFT_SPEAKER_FIT is off.
@@ -439,7 +438,21 @@ const voices = new Voices({
 accounts?.useVoices({ on: !!embedder && !!TRANSCRIBE_URL, defaults: voices.defaults(), use: (s) => voices.use(s), fitted: () => voices.fitted() })
 const transcriber = TRANSCRIBE_URL
   ? new Transcriber({
-      ...(embedder ? { voices: { embedder, voices, book: voiceBook, who: (req) => accounts?.userOf(req)?.id ?? visitor(req) } } : {}),
+      ...(embedder
+        ? {
+            voices: {
+              embedder,
+              voices,
+              book: voiceBook,
+              who: (req) => accounts?.userOf(req)?.id ?? visitor(req),
+              // With accounts, changes carry a name, and only admins take the voices away as a file or delete for good.
+              person: (req) => {
+                const u = accounts?.userOf(req)
+                return accounts ? { name: u?.name, admin: u?.role === 'admin' } : { admin: true }
+              },
+            },
+          }
+        : {}),
       baseUrl: TRANSCRIBE_URL,
       model: process.env.BRAINCRAFT_TRANSCRIBE_MODEL?.trim() || 'whisper-1',
       apiKey: process.env.BRAINCRAFT_TRANSCRIBE_KEY?.trim() || undefined,

@@ -20,9 +20,14 @@
  *                                   (with "guess": true, as a name worked out from what was said:
  *                                   remembered too, as one nobody has checked, and never in place of
  *                                   a name a person gave)
- *   GET /api/ai/voices                                            the voices remembered: [{name, heard, updated, guessed?}]
- *   DELETE /api/ai/voices?name=Sam                                forgets one
- *   PATCH /api/ai/voices?name=Sam   {"name": "Samira"}            corrects a remembered name
+ *   GET /api/ai/voices                                            the voices remembered ({voices, bin, changes}; see voiceBook.ts)
+ *   DELETE /api/ai/voices?name=Sam                                forgets one (it can be put back for a month)
+ *   DELETE /api/ai/voices?name=Sam&meeting=ID                     takes back what one meeting taught of one
+ *   PATCH /api/ai/voices?name=Sam   {"name": "Samira"}            corrects a remembered name (another voice's name joins the two)
+ *   PATCH /api/ai/voices?name=Sam   {"checked": true}             says a name the assistant worked out is right
+ *   POST /api/ai/voices?back=ID                                   puts back something forgotten, joined or taken back
+ *   DELETE /api/ai/voices?binned=ID                               deletes that for good (admins)
+ *   GET, POST /api/ai/voices?file=1                               the voices as a file, and bringing one in (admins)
  *
  * Two headers (URI-encoded) are passed on as the endpoint's prompt, so each phrase is heard in
  * context: X-Transcribe-Context, what was said just before, and after it X-Transcribe-Terms, the
@@ -45,6 +50,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { type Words, doubtful, isStock, saidBefore, settled, withoutLoops } from '../src/ai/heardOnce'
 import type { AiGate } from './aiProxy'
 import { type Embedder, type VoiceBook, type Voices, cleanName, selfAlike, wavSamples } from './speakers'
+import { BIN_DAYS } from './voiceBook'
 
 export interface TranscribeOptions {
   baseUrl: string
@@ -58,8 +64,21 @@ export interface TranscribeOptions {
   retryMs?: number
   fetch?: typeof fetch
   /** Who said what: the speaker-recognition model, the voices heard, and whose conversation it is. */
-  voices?: { embedder: Embedder; voices: Voices; who: (req: IncomingMessage) => string; book?: VoiceBook | null }
+  voices?: {
+    embedder: Embedder
+    voices: Voices
+    who: (req: IncomingMessage) => string
+    book?: VoiceBook | null
+    /**
+     * Who's asking, when the server knows people by account: their name (written beside what they
+     * change), and whether they're an admin. Without it, whoever may use the assistant may do it all.
+     */
+    person?: (req: IncomingMessage) => { name?: string; admin: boolean }
+  }
 }
+
+/** The biggest file of voices taken in (bytes). */
+const VOICES_FILE_MOST = 24 * 1024 * 1024
 
 const json = (res: ServerResponse, status: number, body: unknown) => {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
@@ -263,30 +282,90 @@ export class Transcriber {
     })
   }
 
-  /** The voices remembered by name: naming one in a conversation, listing them, forgetting one. */
+  private dimsKnown: number | null | undefined
+
+  /** How many numbers this server's voiceprints have (a voice made by another model has another count); null when it can't say. */
+  private dims(): number | null {
+    if (this.dimsKnown !== undefined) return this.dimsKnown
+    try {
+      // Two seconds of a made-up sound: enough for a voiceprint, whatever it's of.
+      const sound = Float32Array.from({ length: 32_000 }, (_, k) => Math.sin(k * 0.05) * 0.2 + Math.sin(k * 0.31) * 0.1)
+      this.dimsKnown = this.o.voices?.embedder.embed(sound, 16_000)?.length ?? null
+    } catch {
+      this.dimsKnown = null
+    }
+    return this.dimsKnown
+  }
+
+  /** The voices remembered by name: naming one in a conversation, and looking after them all (see voiceBook.ts). */
   async voicesRoute(req: IncomingMessage, res: ServerResponse, url: URL) {
     const v = this.o.voices
     if (!v) return json(res, 404, { error: 'This server doesn’t tell voices apart (see BRAINCRAFT_SPEAKER_MODEL)' })
     const no = this.o.gate.check(req)
     if (no) return json(res, no.status, { error: no.error })
-    if (req.method === 'GET') return json(res, 200, { voices: v.book?.list() ?? [] })
+    const book = v.book
+    const me = v.person?.(req) ?? { admin: true }
+    const q = (k: string) => url.searchParams.get(k) ?? ''
+    const none = (name: string) => json(res, 404, { error: `No voice called “${name}” is remembered` })
+    const admins = () => json(res, 403, { error: 'Only an admin of this server can do that' })
+    if (req.method === 'GET') {
+      if (q('file')) {
+        // The voices as a file: what people sound like, so it's an admin's to take away.
+        if (!me.admin) return admins()
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'content-disposition': 'attachment; filename="braincraft-voices.json"' })
+        return res.end(JSON.stringify(book?.exported() ?? { braincraft: 'voices', version: 2, dims: null, voices: [] }))
+      }
+      const bars = v.voices.settings()
+      return json(res, 200, { voices: book?.list({ threshold: bars.threshold, same: bars.same, recall: bars.recall }) ?? [], bin: book?.binList() ?? [], changes: book?.changes() ?? [], binDays: BIN_DAYS, can: { files: me.admin, remove: me.admin } })
+    }
     if (req.method === 'DELETE') {
-      const name = cleanName(url.searchParams.get('name') ?? '')
+      if (q('binned')) {
+        if (!me.admin) return admins()
+        return book?.purge(q('binned'), me.name) ? json(res, 200, { deleted: q('binned') }) : json(res, 404, { error: 'That’s no longer there to delete' })
+      }
+      const name = cleanName(q('name'))
       if (!name) return json(res, 400, { error: 'Say which voice to forget (?name=)' })
-      return v.book?.forget(name) ? json(res, 200, { forgot: name }) : json(res, 404, { error: `No voice called “${name}” is remembered` })
+      if (q('meeting')) {
+        // What one meeting taught of a voice, taken back.
+        if (!book?.takeBack(name, q('meeting'), me.name)) return json(res, 404, { error: `“${name}” isn’t remembered from that meeting` })
+        return json(res, 200, { tookBack: name, binned: book.binList()[0]?.id })
+      }
+      return book?.forget(name, me.name) ? json(res, 200, { forgot: name, binned: book.binList()[0]?.id }) : none(name)
     }
     if (req.method === 'PATCH') {
-      // A remembered voice's name corrected: ?name=Old with {"name": "New"}.
-      const from = cleanName(url.searchParams.get('name') ?? '')
+      // A remembered voice's name corrected: ?name=Old with {"name": "New"}; or said to be right: {"checked": true}.
+      const from = cleanName(q('name'))
       let to = ''
+      let checked = false
       try {
-        const body = JSON.parse((await readRaw(req, 2048)).toString('utf8') || '{}') as { name?: unknown }
+        const body = JSON.parse((await readRaw(req, 2048)).toString('utf8') || '{}') as { name?: unknown; checked?: unknown }
         to = typeof body.name === 'string' ? cleanName(body.name) : ''
+        checked = body.checked === true
       } catch {
         to = ''
       }
+      if (from && checked && !to) return book?.check(from, me.name) ? json(res, 200, { checked: from }) : none(from)
       if (!from || !to) return json(res, 400, { error: 'Send ?name=Old with {"name": "New"}' })
-      return v.book?.rename(from, to) ? json(res, 200, { renamed: from, name: to }) : json(res, 404, { error: `No voice called “${from}” is remembered` })
+      // A name another remembered voice has: the two become one.
+      const joined = !!book?.list().some((x) => x.name.toLowerCase() === to.toLowerCase() && x.name.toLowerCase() !== from.toLowerCase())
+      if (!book?.rename(from, to, me.name)) return none(from)
+      return json(res, 200, { renamed: from, name: book.nameNow(to), ...(joined ? { joined: true, binned: book.binList()[0]?.id } : {}) })
+    }
+    if (req.method === 'POST' && q('back')) {
+      // Something forgotten, joined or taken back, put back as it was.
+      const name = book?.restore(q('back'), me.name)
+      return name ? json(res, 200, { back: name }) : json(res, 404, { error: 'That’s no longer there to put back' })
+    }
+    if (req.method === 'POST' && q('file')) {
+      if (!me.admin) return admins()
+      let data: unknown
+      try {
+        data = JSON.parse((await readRaw(req, VOICES_FILE_MOST)).toString('utf8'))
+      } catch (err) {
+        return json(res, err instanceof TooBig ? 413 : 400, { error: err instanceof TooBig ? 'That file is too big to be a file of voices' : 'That isn’t a file of voices from BrainCraft' })
+      }
+      const got = book?.bringIn(data, me.name, this.dims())
+      return got ? json(res, 200, got) : json(res, 400, { error: 'That isn’t a file of voices from BrainCraft' })
     }
     if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' })
     const talk = url.searchParams.get('voices') ?? ''
@@ -326,7 +405,7 @@ export class Transcriber {
     try {
       const print = v.embedder.embed(sound.samples, sound.rate)
       // How alike the phrase is to itself, when it's long enough: what how alike is alike is fitted to.
-      const voice = print ? v.voices.place(conversation, print, sound.samples.length / sound.rate, people, phrase, selfAlike(v.embedder, sound.samples, sound.rate)) : null
+      const voice = print ? v.voices.place(conversation, print, sound.samples.length / sound.rate, people, phrase, selfAlike(v.embedder, sound.samples, sound.rate), v.person?.(req).name) : null
       return { voice, name: voice ? v.voices.nameOf(conversation, voice) : null, merged: v.voices.merged(conversation), placed: v.voices.placed(conversation) }
     } catch {
       return null

@@ -11,6 +11,7 @@ import { meetingPeople, renamePerson } from './meetingFiles'
 import { useDialog } from './useDialog'
 import { useEditor } from './useEditor'
 import { useEscape } from './useEscape'
+import { useUi } from './uiContext'
 import { useWorkspace } from './useWorkspace'
 
 export function MeetingPeopleDialog({ frame, onClose }: { frame: Id; onClose: () => void }) {
@@ -19,6 +20,7 @@ export function MeetingPeopleDialog({ frame, onClose }: { frame: Id; onClose: ()
   useDialog(ref)
   const editor = useEditor()
   const ws = useWorkspace()
+  const ui = useUi()
   const [people, setPeople] = useState<string[] | string | null>(null)
   const [names, setNames] = useState<Record<string, string>>({})
   useEffect(() => {
@@ -91,6 +93,21 @@ export function MeetingPeopleDialog({ frame, onClose }: { frame: Id; onClose: ()
                 </li>
               ))}
             </ul>
+          )}
+          {ui.openVoices && (
+            <p className="muted meeting-people-voices">
+              Named voices are known in every meeting after this one.{' '}
+              <button
+                type="button"
+                className="link"
+                onClick={() => {
+                  onClose()
+                  ui.openVoices?.()
+                }}
+              >
+                Remembered voices…
+              </button>
+            </p>
           )}
         </div>
       </div>

@@ -651,7 +651,8 @@ each person's ideas down as theirs.
   - If it was wrong and the voice turns up as that name in a later meeting,
     naming the voice by hand moves everything remembered under the wrong
     name to the right one.
-  - The assistant's settings mark these "worked out, not checked".
+  - **Remembered voices** marks these "worked out, not checked", with
+    **It's right** to say so.
   - To remember only voices people name, set
     `BRAINCRAFT_SPEAKER_REMEMBER=named` on the server.
 - **One correction, everywhere.** **People** on a meeting's frame (or Ctrl K
@@ -662,6 +663,40 @@ each person's ideas down as theirs.
   person as** (or give one the other's name): everything either said is
   theirs, and the speaker timeline and mind map are made again with one of
   them, not two.
+- **Remembered voices** (Ctrl K → Remembered voices, or the assistant's
+  settings, or the link under People). A voice with a name is known in every
+  meeting on the server, on every board, for everyone who uses it, so this
+  is where one is put right after the meeting it came from:
+  - Each voice says how often it's been heard, in how many meetings, and
+    when last. **Meetings** lists them: when, whose meeting (with accounts),
+    and whether the voice was named there, worked out there or known from
+    before.
+  - **Take back** removes what one meeting taught and keeps the rest. That's
+    the cure when someone else was given a person's name in one meeting: the
+    two sounds together are like neither, and the person stops being known.
+    The meeting that sounds least like the rest is pointed out when it's too
+    unlike them to be the same voice.
+  - **Rename** corrects a name everywhere from the next thing said. A name
+    another voice already has is never taken by a slip: you're asked whether
+    to join the two.
+  - **Same person as…** joins two voices into one. Voices that sound like
+    one person under two names are pointed out, with **Join them** beside.
+  - **Forget** makes someone a new voice again in the next meeting.
+  - Whatever is forgotten, joined or taken back is kept for 30 days and can
+    be put back as it was (**Undo** straight away, or **Put back** in the
+    list underneath). A name someone else has by then isn't taken from
+    them: the voice comes back as "Sam (put back)".
+  - **What's changed lately** says what was done, and by whom on a server
+    with accounts.
+  - **Save a copy** and **Bring in a copy** (admins, on a server with
+    accounts) keep the voices as a file, or take them to another server that
+    uses the same speaker model. Bringing one in adds the voices the server
+    doesn't know and leaves the rest alone. The file holds what people sound
+    like, so treat it as you would any record of a person. Only admins
+    delete from the 30-day list for good.
+  - A meeting still going keeps up: a voice renamed here is that name in
+    it, and one forgotten here isn't remembered again just because the
+    meeting goes on hearing it.
 - Talking on your own, nothing changes: one voice is just you.
 - It needs to hear everyone: a laptop in a meeting room, or a call on the
   computer's speakers. With headphones on a call, use **Hear the call too**,
@@ -700,6 +735,26 @@ someone's, how alike two voices must grow to be put together as one person
 earlier meeting to be given their name (default 0.9). They apply from the
 next phrase, are kept across restarts, go in the activity log, and **Use the
 server's own** goes back to the environment's or built-in values.
+
+**Where remembered voices are kept.** `voices.json` in the server's data
+folder holds every remembered voice (what it sounds like, meeting by
+meeting), what's been forgotten in the last 30 days, and the latest changes.
+The server looks after it so that a bad day doesn't lose anyone:
+
+- It's written whole to a second file and swapped in, so a crash mid-write
+  leaves the old one.
+- Once a day, before writing, the file as it was is copied to
+  `voices.backup.json` beside it.
+- A file it can't read is never written over. It's set aside as
+  `voices.unreadable-<when>.json`, the log says so, and voices are
+  remembered afresh until you put it right (the backup is the place to look).
+- The file says which speaker model made it. Voiceprints from one model mean
+  nothing to another, so after `BRAINCRAFT_SPEAKER_MODEL` changes the old
+  file is set aside under the old model's name, and picked up again if you
+  go back to that model.
+- A file from before meetings were kept apart is read as it is (each voice's
+  history becomes one "earlier meetings"), and a copy of it stays as
+  `voices.before-meetings.json`.
 
 **Fitted to each meeting's sound.** Those numbers are for ordinary sound, a
 voice close to its own microphone. People heard through one microphone, one
