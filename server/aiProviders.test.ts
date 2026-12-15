@@ -95,6 +95,10 @@ describe('the command-line agent', () => {
     await new CommandRunner({ command: node("console.error('not logged in');process.exit(3)"), gate: new AiGate() }).handle(req(), r1, JSON.stringify({ prompt: 'x' }))
     expect(r1.status).toBe(502)
     expect(JSON.parse(r1.text()).error).toMatch(/code 3: not logged in/)
+    // An agent that says why where its answer would have gone is heard too.
+    const r3 = res()
+    await new CommandRunner({ command: node("console.log('Failed to authenticate: sign in again');process.exit(1)"), gate: new AiGate() }).handle(req(), r3, JSON.stringify({ prompt: 'x' }))
+    expect(JSON.parse(r3.text()).error).toBe('The agent stopped with code 1: Failed to authenticate: sign in again')
     const r2 = res()
     const t = Date.now()
     await new CommandRunner({ command: node('setTimeout(()=>{},20000)'), gate: new AiGate(), timeoutMs: 400 }).handle(req(), r2, JSON.stringify({ prompt: 'x' }))

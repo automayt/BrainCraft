@@ -12719,6 +12719,14 @@ button.inbox-entry:focus-visible {
   pointer-events: auto;
 }
 
+/* The sign reaches in from the left as far as the words at the top do from the middle, until the
+   window is wide: the words go under it. */
+@media (max-width: 1880px) {
+  .flow:has(.flow-meeting) .flow-replies {
+    top: 72px;
+  }
+}
+
 .flow-meeting > i {
   width: 8px;
   height: 8px;

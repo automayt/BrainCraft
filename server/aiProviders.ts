@@ -253,7 +253,11 @@ export class CommandRunner {
       child.on('error', (e) => finish({ error: `Couldn't start the agent: ${e.message}` }))
       child.on('close', (code) => {
         if (code === 0) finish({ text: out.trim() })
-        else finish({ error: `The agent stopped with code ${code}${err.trim() ? `: ${err.trim().split('\n').slice(-3).join(' ')}` : ''}` })
+        else {
+          // Why, in its own last words: some agents say it where their answer would have gone.
+          const said = (err.trim() || out.trim()).split('\n').slice(-3).join(' ').slice(0, 300)
+          finish({ error: `The agent stopped with code ${code}${said ? `: ${said}` : ''}` })
+        }
       })
       child.stdin?.on('error', () => {})
       child.stdin?.end(prompt)
