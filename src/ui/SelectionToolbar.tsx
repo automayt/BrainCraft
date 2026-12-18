@@ -18,7 +18,7 @@ import { canLink, describeLink, type ItemLink } from '../model/itemLink'
 import { mentionCandidates, objectLabel } from '../model/notes'
 import { targetFromUrl } from '../store/deepLink'
 import { useWorkspace } from './useWorkspace'
-import { meetingFrameOf, reviewMeeting, showDetail } from './meetingFiles'
+import { mapDetailOf, meetingFrameOf, reviewMeeting, showDetail } from './meetingFiles'
 import { clock } from '../model/meeting'
 import { DETAILS, type Detail } from '../model/meetingReview'
 import { followLink } from './followLink'
@@ -803,22 +803,28 @@ function MeetingTools({ id }: { id: number }) {
             Continue
           </button>
         )}
-        {item.meeting.detail && (
-          <select
-            className="meeting-detail"
-            aria-label="Detail"
-            title="How much the mind map and speaker timeline show (the transcript keeps every word)"
-            value={item.meeting.detail}
-            disabled={editor.readOnly || busy}
-            onChange={(e) => void showDetail(ws, editor, id, Number(e.target.value) as Detail)}
-          >
-            {DETAILS.map((d) => (
-              <option key={d.level} value={d.level} title={d.hint}>
-                {d.name}
-              </option>
-            ))}
-          </select>
-        )}
+        {item.meeting.detail &&
+          (['map', 'timeline'] as const).map((view) => (
+            <select
+              key={view}
+              className="meeting-detail"
+              aria-label={view === 'map' ? 'How much the mind map shows' : 'How much the speaker timeline shows'}
+              title={
+                view === 'map'
+                  ? 'How much the mind map shows: all of the meeting’s notes, the main ones, or only where each matter ended up'
+                  : 'How much the speaker timeline shows (the transcript keeps every word)'
+              }
+              value={view === 'map' ? mapDetailOf(item) : item.meeting!.detail}
+              disabled={editor.readOnly || busy}
+              onChange={(e) => void showDetail(ws, editor, id, Number(e.target.value) as Detail, view)}
+            >
+              {DETAILS.map((d) => (
+                <option key={d.level} value={d.level} title={d.hint}>
+                  {view === 'map' ? 'Map' : 'Timeline'}: {d.name}
+                </option>
+              ))}
+            </select>
+          ))}
         <button title="Who was in the meeting: correct a name once, and it changes everywhere in it" onClick={() => ui.openMeetingPeople(id)}>
           People
         </button>

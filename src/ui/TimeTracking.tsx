@@ -760,9 +760,10 @@ export function TimeMarks({ editor, board = editor.board, zoom = editor.camera.z
         const who = totals.get(i.id)?.running ?? []
         if (!i.assignees && !i.estimate && !ms && !who.length) return null
         const over = !!i.estimate && ms > i.estimate * MIN
+        const at = TT.markPlace(i, k, !ms && !i.estimate && !who.length)
         return (
-          <foreignObject key={i.id} x={i.x} y={i.y + i.h + 4 * k} width={Math.max(i.w, 220) * k} height={26 * k} style={{ overflow: 'visible' }}>
-            <div className="time-mark" style={{ transform: `scale(${k})` }}>
+          <foreignObject key={i.id} x={at.x} y={at.y} width={Math.max(i.w, 220) * k} height={26 * k} style={{ overflow: 'visible' }}>
+            <div className={at.corner ? 'time-mark on-corner' : 'time-mark'} style={at.corner ? undefined : { transform: `scale(${k})` }}>
               {i.assignees?.slice(0, 4).map((n) => (
                 <span key={n} className="time-avatar" title={`Assigned to ${n}`} style={{ background: personColor(n) }}>
                   {initials(n)}

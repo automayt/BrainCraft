@@ -402,6 +402,7 @@ export function cleanItem(raw: unknown): Item | null {
     const meeting: NonNullable<Item['meeting']> = {
       ...(isFileId(m.replay) ? { replay: m.replay } : {}),
       ...(m.detail === 1 || m.detail === 2 || m.detail === 3 ? { detail: m.detail } : {}),
+      ...(m.mapDetail === 1 || m.mapDetail === 2 || m.mapDetail === 3 ? { mapDetail: m.mapDetail } : {}),
       ...(typeof m.view === 'string' && MEETING_VIEWS.has(m.view) ? { view: m.view as MeetingView } : {}),
       ...(sig && /^[a-z0-9]+$/.test(sig) ? { sig } : {}),
       ...(at !== undefined && at >= 0 ? { at: Math.min(Math.round(at), 1e9) } : {}),

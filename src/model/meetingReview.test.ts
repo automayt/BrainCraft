@@ -6,9 +6,17 @@ import {
   cleanReview,
   contentSig,
   correctSpeakers,
+  MAP_MOST,
+  fewNotes,
+  firstMapDetail,
+  mapApart,
   handEdited,
   mapNotes,
   mapTree,
+  groupNotes,
+  mainBranches,
+  notesFrom,
+  withoutSharedHead,
   mergeParts,
   moreWords,
   nameGiven,
@@ -502,6 +510,243 @@ describe('outcomes a model wrote to fill the form', () => {
     const r = parseReview(['Outcomes:', '- Proposal: Run every model on camera moves alone | Jo proposed it', '- Action: Share the prompting guides | Priya took it on | Friday', '- Blocker: Renders are slow on small cards | Lee raised it', '- Question: Which model for close-ups? | Sam asked', '- Update: The newest model is out | Brian reported it', '- Action: Book the room | Brian'].join('\n'))
     expect(r.outcomes.map((o) => o.who)).toEqual(['Jo', 'Priya', 'Lee', 'Sam', 'Brian', 'Brian'])
     expect(r.outcomes[1].when).toBe('Friday')
+  })
+})
+
+describe('a mind map as deep and as big as the meeting', () => {
+  const r = parseReview(`Title: How the press works
+Ideas:
+- 1:00 | Jo | Press > Feed > Rollers > Tension > Spring > Rate > Units | 2 | The feed was explained
+Notes:
+- 4:00 | Jo | Press > Feed | 1 | Paper is drawn in by two rollers and squared before it reaches the plate
+- 5:10 | Jo | Press > Feed > Rollers > Tension | 2 | Tension is set by a spring on the upper roller
+- 5:20 | Jo | Press > Feed > Rollers > Tension | 3 | Four newtons for 80 gram paper
+- 5:30 | Jo | press > feed > rollers > tension | 3 | Six for card
+- 6:00 | Jo | Press > Feed > Rollers > Wear | 2 | Rollers are changed when the grooves go smooth
+- 6:10 | Jo | Press > Feed > Rollers > Tension | 3 | Checked every Monday
+- 9:00 | Jo | Safety | 3 | The guard is tested with a card, never a hand
+- 9:30 | Jo | Press > Plate > Heating > Zones > Left > Sensor > Wiring > Colours | 2 | The left sensor is wired brown to brown
+`)
+  /** A tree as an outline, a level to a tab. */
+  const outline = (n: { text: string; children: unknown[] }, depth = 0): string[] => [`${'\t'.repeat(depth)}${n.text}`, ...(n.children as { text: string; children: unknown[] }[]).flatMap((c) => outline(c, depth + 1))]
+
+  it('reads a note’s path as deep as it was written, to seven names, and an idea’s to three', () => {
+    expect(r.notes!.map((n) => n.path.length)).toEqual([2, 4, 4, 4, 4, 4, 1, 7])
+    expect(r.notes![7].path).toEqual(['Press', 'Plate', 'Heating', 'Zones', 'Left', 'Sensor', 'Wiring'])
+    expect(r.ideas[0].path).toEqual(['Press', 'Feed', 'Rollers'])
+    // Read back from a meeting's record the same way.
+    const back = cleanReview(JSON.parse(JSON.stringify({ ...r, notes: [{ ...r.notes![7], path: [...r.notes![7].path, 'Colours', 'More'] }], ideas: [{ ...r.ideas[0], path: ['a', 'b', 'c', 'd'] }] })))!
+    expect(back.notes![0].path).toHaveLength(7)
+    expect(back.ideas[0].path).toHaveLength(3)
+  })
+
+  it('branches as deep as each note’s path, and hangs a fact from the note it was written after', () => {
+    const { tree, order } = mapTree(r, 3, 'Training')
+    expect(outline(tree)).toEqual([
+      'Training',
+      '\tPress',
+      '\t\tFeed',
+      '\t\t\tPaper is drawn in by two rollers and squared before it reaches the plate',
+      '\t\t\tRollers',
+      '\t\t\t\tTension',
+      '\t\t\t\t\tTension is set by a spring on the upper roller',
+      // The two figures written straight after it, whatever capitals their path was given.
+      '\t\t\t\t\t\tFour newtons for 80 gram paper',
+      '\t\t\t\t\t\tSix for card',
+      // One written after a note about something else is on its branch, not under either note.
+      '\t\t\t\t\tChecked every Monday',
+      '\t\t\t\tWear',
+      '\t\t\t\t\tRollers are changed when the grooves go smooth',
+      '\t\tPlate',
+      '\t\t\tHeating',
+      '\t\t\t\tZones',
+      '\t\t\t\t\tLeft',
+      '\t\t\t\t\t\tSensor',
+      '\t\t\t\t\t\t\tWiring',
+      '\t\t\t\t\t\t\t\tThe left sensor is wired brown to brown',
+      // A fact with no note before it on its own branch.
+      '\tSafety',
+      '\t\tThe guard is tested with a card, never a hand',
+    ])
+    // Every node knows its note, in the order the map's nodes are made.
+    expect(order.map((i) => i?.text ?? null)).toEqual(outline(tree).map((l) => (r.notes!.some((n) => n.text === l.trim()) ? l.trim() : null)))
+    // Branches differ in depth: that is the point.
+    const depths = new Set(outline(tree).map((l) => l.lastIndexOf('\t') + 1))
+    expect([...depths].sort()).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8])
+  })
+
+  it('leaves the facts out below full detail, and never hangs an idea from another', () => {
+    expect(outline(mapTree(r, 2, 'Training').tree).filter((l) => /newtons|card|Monday|guard/.test(l))).toEqual([])
+    // A review from before there were notes: its map is its ideas, side by side as they always were.
+    const old = parseReview('Ideas:\n- 1:00 | Jo | Press | 2 | The feed has two rollers\n- 1:30 | Jo | Press | 3 | They are steel')
+    expect(outline(mapTree(old, 3, 'Training').tree)).toEqual(['Training', '\tPress', '\t\tThe feed has two rollers', '\t\tThey are steel'])
+  })
+
+  /** A line every twenty seconds for so many minutes. */
+  const talk = (minutes: number) => Array.from({ length: minutes * 3 }, (_, k) => ({ at: k * 20_000, text: `Line ${k}`, who: 'Sam' }))
+  const notes = (n: number, each = 60_000) => ({ ideas: [], notes: Array.from({ length: n }, (_, k) => ({ at: k * each, path: ['Press'], text: `Note ${k}`, weight: 2 as const })), outcomes: [], renames: [], lineWho: [] })
+
+  it('counts a review’s notes as few when there’s under one for every three minutes of talk', () => {
+    expect(fewNotes(notes(19), talk(60))).toBe(true)
+    expect(fewNotes(notes(20), talk(60))).toBe(false)
+    // Five hours: eleven subjects of a few notes each is few, however good each is.
+    expect(fewNotes(notes(40), talk(300))).toBe(true)
+    expect(fewNotes(notes(100), talk(300))).toBe(false)
+    // None at all is few; a short meeting is never asked for more; silence isn't talk.
+    expect(fewNotes({ ideas: [], outcomes: [], renames: [], lineWho: [] }, talk(60))).toBe(true)
+    expect(fewNotes(notes(1), talk(14))).toBe(false)
+    expect(fewNotes(notes(0), [])).toBe(false)
+    const gap = [...talk(15), ...talk(15).map((l) => ({ ...l, at: l.at + 45 * 60_000 }))]
+    expect(fewNotes(notes(10), gap)).toBe(false)
+    expect(fewNotes(notes(9), gap)).toBe(true)
+  })
+
+  it('writes the map on its own for half an hour of talk or more, and for less when the notes are few', () => {
+    // Half an hour of talk, however many notes its review wrote: they sit two names deep whatever was said.
+    expect(mapApart(notes(200), talk(30))).toBe(true)
+    expect(mapApart(notes(200), talk(300))).toBe(true)
+    // Less than that: only when the notes are few, and never under a quarter of an hour.
+    expect(mapApart(notes(200), talk(25))).toBe(false)
+    expect(mapApart(notes(9), talk(25))).toBe(false)
+    expect(mapApart(notes(8), talk(25))).toBe(true)
+    expect(mapApart(notes(0), talk(14))).toBe(false)
+    // Silence isn't talk: ten minutes either side of an hour of it is twenty, and twenty either side is forty.
+    const gap = [...talk(10), ...talk(10).map((l) => ({ ...l, at: l.at + 90 * 60_000 }))]
+    expect(mapApart(notes(200), gap)).toBe(false)
+    expect(mapApart(notes(200), [...talk(20), ...talk(20).map((l) => ({ ...l, at: l.at + 90 * 60_000 }))])).toBe(true)
+  })
+
+  it('hangs a fact from the note written before it on the same branch, and nowhere else', () => {
+    const n = (path: string, weight: 1 | 2 | 3, text: string) => ({ at: 0, path: path.split(' > '), text, weight })
+    const r = {
+      ideas: [],
+      notes: [n('Press > Feed', 2, 'How the feed works'), n('Press > Feed', 3, 'Four newtons'), n('Press > Feed', 3, 'Two rollers'), n('Press > Feed > Rollers', 3, 'Rubber, 40 mm'), n('Press', 3, 'Built in 2019'), n('Press', 3, 'Weighs two tonnes')],
+      outcomes: [],
+      renames: [],
+      lineWho: [],
+    }
+    const outline = (t: { text: string; children: unknown[] }, d = 0): string[] => [`${'\t'.repeat(d)}${t.text}`, ...(t.children as { text: string; children: unknown[] }[]).flatMap((c) => outline(c, d + 1))]
+    expect(outline(mapTree(r, 3, 'Training').tree)).toEqual([
+      'Training',
+      '\tPress',
+      '\t\tFeed',
+      // Two facts after one note both hang from the note, not the second from the first.
+      '\t\t\tHow the feed works',
+      '\t\t\t\tFour newtons',
+      '\t\t\t\tTwo rollers',
+      // A fact on a deeper branch, or a shallower one, goes on its own branch.
+      '\t\t\tRollers',
+      '\t\t\t\tRubber, 40 mm',
+      // And facts with no note before them sit side by side.
+      '\t\tBuilt in 2019',
+      '\t\tWeighs two tonnes',
+    ])
+  })
+
+  it('reads a weight written as the form’s slot, and ends a branch before a name that is a sentence', () => {
+    // As one model wrote every line of a part: the weight in brackets, joined on to the branch.
+    const said = [
+      '- 20:22 | Sam | Timelines > Spent > Spent and maybe > <1> | Spent is what has been used so far',
+      '- 21:00 | Sam | Timelines > Budget | <3> | A budget holds all its hours to a number',
+      '- 21:16 | Sam | Timelines > Budget > It warns at nine tenths of the budget, and again when the hours are over it. > 3 | It warns at nine tenths',
+      '- 21:30 | Sam | <Timelines> > [Lanes] | 2 | Each lane is a person',
+      `- 22:00 | Sam | ${'A first name that runs on and on, as a sentence would, '.repeat(2)} > Lanes | 2 | Cut short`,
+    ].join('\n')
+    expect(notesFrom(said).map((n) => `${n.path.join(' > ')} ${n.weight}`)).toEqual(['Timelines > Spent > Spent and maybe 1', 'Timelines > Budget 3', 'Timelines > Budget 3', 'Timelines > Lanes 2', 'A first name that runs on and on, as a sentence would, A fir 2'])
+    // A main matter written as the form's slot is read as its name.
+    const notes = ['Feed', 'Plate', 'Guard', 'Cleaning'].map((p) => ({ at: 0, path: [p], text: 'x', weight: 2 as const }))
+    expect(groupNotes(notes, '<Paper>\n- Feed\n- Plate\n<Care>\n- Guard\n- Cleaning').map((n) => n.path[0])).toEqual(['Paper', 'Paper', 'Care', 'Care'])
+  })
+
+  it('reads the notes of a part written on their own, each kept inside its part', () => {
+    // With the heading or without it, with a dash or without, and whatever else the model wrote around them.
+    const said = 'Here are the notes.\nNotes:\n- 3:00 | Jo | Press > Feed > Rollers | 2 | First\n12:00 | Jo | Press > Plate | 3 | Second\n- 55:00 | ? | Press | 1 | Out of its part\nIdeas:\n- 4:00 | Jo | Press | 2 | Not a note'
+    expect(notesFrom(said).map((n) => `${n.at / 60_000} ${n.path.join('/')} ${n.weight} ${n.who ?? '-'} ${n.text}`)).toEqual(['3 Press/Feed/Rollers 2 Jo First', '12 Press/Plate 3 Jo Second', '55 Press 1 - Out of its part'])
+    expect(notesFrom('- 3:00 | Jo | Press > Feed | 2 | First').map((n) => n.text)).toEqual(['First'])
+    expect(notesFrom(said, { from: 600_000, to: 1_200_000 }).map((n) => n.at / 60_000)).toEqual([10, 12, 20])
+    expect(notesFrom('I have nothing to add.')).toEqual([])
+    expect(notesFrom('')).toEqual([])
+  })
+
+  const note = (path: string, text = 'x') => ({ at: 0, path: path.split(' > '), text, weight: 2 as const })
+
+  it('takes off a first name every note has, which is the meeting over again', () => {
+    const six = ['subject > Feed > Rollers', 'Subject > Feed', 'subject > Plate', 'subject > Plate > Heating', 'subject > Safety', 'subject > Safety']
+    expect(withoutSharedHead(six.map((p) => note(p))).map((n) => n.path.join(' > '))).toEqual(['Feed > Rollers', 'Feed', 'Plate', 'Plate > Heating', 'Safety', 'Safety'])
+    // Not when one note is the first name alone, when one has another, or when there are only a few notes.
+    for (const kept of [[...six.slice(1), 'subject'], [...six.slice(1), 'Other > Feed'], six.slice(0, 5)]) {
+      const notes = kept.map((p) => note(p))
+      expect(withoutSharedHead(notes)).toBe(notes)
+    }
+    // The map is made without it too, however the review was written.
+    const r = { ideas: [], notes: six.map((p, k) => note(p, `Note ${k}`)), outcomes: [], renames: [], lineWho: [] }
+    const { tree, order } = mapTree(r, 3, 'Training')
+    expect(tree.children.map((c) => c.text)).toEqual(['Feed', 'Plate', 'Safety'])
+    expect(order.filter((i) => i).map((i) => i!.path[0])).toEqual(['subject', 'Subject', 'subject', 'subject', 'subject', 'subject'])
+    // Each node still stands for the review's own note, as it was written.
+    expect(order.filter((i) => i)).toEqual(r.notes)
+  })
+
+  it('counts a map’s main branches, and puts them under a few main matters as an answer says', () => {
+    const notes = ['Flowcharts > Magnets', 'Mind maps', 'flowcharts > Lines', 'Sequence diagrams', 'Sign-in', 'Groups > Roles', 'Backups'].map((p, k) => note(p, `Note ${k}`))
+    expect(mainBranches(notes)).toEqual([
+      { name: 'Flowcharts', notes: 2 },
+      { name: 'Mind maps', notes: 1 },
+      { name: 'Sequence diagrams', notes: 1 },
+      { name: 'Sign-in', notes: 1 },
+      { name: 'Groups', notes: 1 },
+      { name: 'Backups', notes: 1 },
+    ])
+    const paths = (answer: string) => groupNotes(notes, answer).map((n) => n.path.join(' > '))
+    // As asked for; with headings, numbers, colons, bold and the counts written back; a branch that isn't on the map is passed over.
+    const grouped = ['Drawing > Flowcharts > Magnets', 'Drawing > Mind maps', 'Drawing > flowcharts > Lines', 'Drawing > Sequence diagrams', 'People > Sign-in', 'People > Groups > Roles', 'Backups']
+    expect(paths('Drawing\n- Flowcharts\n- Mind maps\n- Sequence diagrams\nPeople\n- Sign-in\n- Groups\nBackups\n- Backups')).toEqual(grouped)
+    expect(paths('Here you go.\n\n## 1. **Drawing**:\n* flowcharts (2)\n* Mind maps (1 note)\n* Sequence diagrams\n* Whiteboards\n\n2) People\n• Sign-in\n• Groups (1)\n• Flowcharts')).toEqual(grouped)
+    // Branches of a note each that the answer leaves out go together (see below for a big one left out).
+    expect(paths('Drawing\n- Flowcharts\n- Mind maps\n- Sequence diagrams')).toEqual(['Drawing > Flowcharts > Magnets', 'Drawing > Mind maps', 'Drawing > flowcharts > Lines', 'Drawing > Sequence diagrams', 'Also covered > Sign-in', 'Also covered > Groups > Roles', 'Also covered > Backups'])
+    // An answer that places under half the branches, leaves as many at the top, or puts all under one, changes nothing.
+    for (const useless of ['', 'Sorry, I can’t.', 'Drawing\n- Flowcharts\n- Mind maps', 'A\n- Flowcharts\nB\n- Mind maps\nC\n- Sequence diagrams\nD\n- Sign-in\nE\n- Groups\nF\n- Backups', 'Everything\n- Flowcharts\n- Mind maps\n- Sequence diagrams\n- Sign-in\n- Groups\n- Backups', '- Flowcharts\n- Mind maps\n- Sequence diagrams\n- Sign-in'])
+      expect(groupNotes(notes, useless)).toBe(notes)
+    // Small branches the answer passes over go together under one of their own; a big one left out stays a main branch.
+    const more = [...notes, note('Magnets'), note('Line handles > Bending'), note('Wikis > Pages'), note('Wikis > Search'), note('Wikis > Macros')]
+    expect(groupNotes(more, 'Drawing\n- Flowcharts\n- Mind maps\n- Sequence diagrams\nPeople\n- Sign-in\n- Groups').map((n) => n.path.join(' > ')).slice(6)).toEqual([
+      'Also covered > Backups',
+      'Also covered > Magnets',
+      'Also covered > Line handles > Bending',
+      'Wikis > Pages',
+      'Wikis > Search',
+      'Wikis > Macros',
+    ])
+    // One small branch alone stays where it is.
+    expect(groupNotes(notes, 'Drawing\n- Flowcharts\n- Mind maps\n- Sequence diagrams\nPeople\n- Sign-in\n- Groups').at(-1)!.path).toEqual(['Backups'])
+    // A path already as deep as it goes loses its last name, not its first.
+    const deep = [note('A > b > c > d > e > f > g'), note('B'), note('C'), note('D')]
+    expect(groupNotes(deep, 'One\n- A\n- B\nTwo\n- C\n- D')[0].path).toEqual(['One', 'A', 'b', 'c', 'd', 'e', 'f'])
+  })
+
+  it('leaves out the form’s own words for a name, written down as one', () => {
+    const said = ['- 1:00 | Sam | Main matter > Wikis > Macros | 2 | First', '- 2:00 | Sam | main matter > topic > Search | 2 | Second', '- 3:00 | Sam | Wikis > Part of it > Pages | 2 | Third', '- 4:00 | Sam | Main matter | 2 | Fourth', '- 5:00 | Sam | Main matters of the day > Topics | 2 | Fifth'].join('\n')
+    expect(notesFrom(said).map((n) => n.path.join(' > '))).toEqual(['Wikis > Macros', 'Search', 'Wikis > Pages', 'Other', 'Main matters of the day > Topics'])
+    // A review's own notes are left as they were written: its form has other words.
+    expect(parseReview(`Notes:\n${said}`).notes![0].path).toEqual(['Main matter', 'Wikis', 'Macros'])
+  })
+
+  it('opens a map with all its notes, and a very big one a level or two down', () => {
+    const of = (ones: number, twos: number, threes: number) => ({
+      ideas: [],
+      notes: [...Array(ones).fill(1), ...Array(twos).fill(2), ...Array(threes).fill(3)].map((weight, k) => ({ at: k * 1000, path: ['Press'], text: `Note ${k}`, weight: weight as 1 | 2 | 3 })),
+      outcomes: [],
+      renames: [],
+      lineWho: [],
+    })
+    expect(firstMapDetail(of(100, 300, 100))).toBe(3)
+    expect(firstMapDetail(of(100, 300, 101))).toBe(2)
+    expect(firstMapDetail(of(200, 300, 150))).toBe(2)
+    expect(firstMapDetail(of(200, 301, 150))).toBe(1)
+    // However many there are of what matters most, that is where it stops.
+    expect(firstMapDetail(of(900, 0, 0))).toBe(1)
+    expect(firstMapDetail({ ideas: [], outcomes: [], renames: [], lineWho: [] })).toBe(3)
+    expect(MAP_MOST).toBe(500)
   })
 })
 

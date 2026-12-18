@@ -18,6 +18,21 @@ import { hours } from './duration'
 
 export { formatClock, formatDuration, hours, parseDuration } from './duration'
 
+/** How far a mark on an idea's corner sits over the idea, and how big it is (board units). */
+const CORNER_IN = 7
+export const CORNER_MARK = 16
+
+/**
+ * Where an object's mark goes (who it's assigned to, its time): under it, scaled by `k` so it
+ * still reads when zoomed out. An idea in a mind map has the next idea a few units under it, and
+ * a mark there covers that one's first words: with only people to show, its mark sits on its
+ * top right corner instead, small and unscaled, over the idea's own padding and the gap above.
+ */
+export function markPlace(i: { kind: string; parent?: unknown; x: number; y: number; w: number; h: number }, k: number, peopleOnly: boolean): { x: number; y: number; corner: boolean } {
+  const corner = i.kind === 'mind' && i.parent !== undefined && peopleOnly
+  return corner ? { x: i.x + i.w - CORNER_IN, y: i.y - (CORNER_MARK - CORNER_IN), corner } : { x: i.x, y: i.y + i.h + 4 * k, corner }
+}
+
 export const MAX_ENTRIES = 20_000
 export const NOTE_MAX = 500
 /** A timer running this long was most likely forgotten: the app asks before keeping it. */

@@ -351,6 +351,8 @@ These become interactive once selected; drag them by their title strip.
   **Time** show on its toolbar.
   - Under each object: who it's assigned to, the time spent against its
     estimate (red once over it), and who's timing it now.
+    An idea in a mind map that only has people on it shows them on its top
+    right corner instead, where they don't cover the idea below.
   - A mind map's ideas count the time on the ideas under them.
   - **Ctrl+K → "Show only what's assigned to…"** dims everything else, and
     search finds objects by who they're assigned to.

@@ -37,6 +37,16 @@ export function nodeStyle(depth: number): NodeStyle {
 export const PLACEHOLDER = ['Central idea', 'Main topic', 'Idea']
 export const placeholderFor = (depth: number) => PLACEHOLDER[Math.min(depth, 2)]
 
+/**
+ * How wide a note in a meeting's mind map is before its words wrap: it's a sentence or two, not
+ * the few words of an idea, and a line of about sixty-five letters is one that reads. At an
+ * idea's width a note is six lines of five words, and a map of a few hundred is a column many
+ * screens tall.
+ */
+export const NOTE_TEXT = 460
+/** A note in a meeting's mind map: an idea made from something said at a moment in the meeting. */
+const isNote = (i: Item) => i.meeting?.view === 'map' && i.meeting.at !== undefined
+
 const H_GAP_ROOT = 72
 const H_GAP = 44
 const V_GAP_MAIN = 22
@@ -82,7 +92,7 @@ export function layoutAll(b: Board, measure: Measure): Board {
 
   const size = (i: Item, depth: number) => {
     const s = nodeStyle(depth)
-    const m = measure(i.text || placeholderFor(depth), s.fontSize, s.weight, s.maxText, !!i.sketch, true)
+    const m = measure(i.text || placeholderFor(depth), s.fontSize, s.weight, depth > 1 && isNote(i) ? NOTE_TEXT : s.maxText, !!i.sketch, true)
     return { w: Math.max(s.minW, Math.ceil(m.w) + 2 * s.padX), h: Math.ceil(m.h) + 2 * s.padY }
   }
 

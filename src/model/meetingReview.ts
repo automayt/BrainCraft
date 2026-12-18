@@ -24,7 +24,10 @@ export const DETAILS: readonly { level: Detail; name: string; hint: string }[] =
 export interface Idea {
   at: number
   who?: string
-  /** What it's about, broadest first: a concept, then a topic within it ("Launch › Venue"). */
+  /**
+   * What it's about, broadest first: a concept, then a topic within it ("Launch › Venue"). A
+   * note's goes as deep as the meeting went into it ("Launch › Venue › The Mill › Parking").
+   */
   path: string[]
   text: string
   weight: Detail
@@ -64,6 +67,12 @@ export interface Review {
 const SUMMARY_MAX = 1500
 /** The longest a note is kept: a sentence or two. */
 const NOTE_MAX = 500
+/** How deep what an idea is about goes (a concept and its topic), and what a note is about: the mind map's branches. */
+const IDEA_DEEP = 3
+/** A name on a path (a subject, a topic, a part of one) is at most this long: more is a sentence. */
+const NAME_MAX = 60
+/** Six names as written, and a main matter that a big map's branches are put under (see groupNotes). */
+const NOTE_DEEP = 7
 
 const KINDS: [RegExp, OutcomeKind][] = [
   [/^(updates?|news|status|progress)$/i, 'update'],
@@ -154,12 +163,12 @@ const clean = (s: string) =>
  * They're divided by "|", with ">" inside the third (subject > topic), and a smaller model mixes
  * the two up ("3:40 | Jo > Models > 1 | …", "3:40 | Jo | Models > Prompts > 1 > …"). A line that
  * isn't five cells is read by its shape instead: a time, then who and what it's about, a weight
- * standing alone, and the rest.
+ * standing alone (or as the form's slot has it, "<1>"), and the rest.
  */
 function fiveCells(item: string): string[] | null {
   const cells = item.split('|').map((s) => s.trim())
   if (cells.length >= 5) return cells
-  const m = /^(\[?(?:\d{1,2}:)?\d{1,3}:\d{2}\]?)\s*[|>]\s*(.+?)\s*[|>]\s*([123])\s*[|>]\s*(\S.*)$/.exec(item.trim())
+  const m = /^(\[?(?:\d{1,2}:)?\d{1,3}:\d{2}\]?)\s*[|>]\s*(.+?)\s*[|>]\s*<?([123])>?\s*[|>]\s*(\S.*)$/.exec(item.trim())
   if (!m) return null
   const [who, ...path] = m[2].split(/\s*[|>]\s*/)
   return path.length ? [m[1], who, path.join(' > '), m[3], m[4]] : null
@@ -234,12 +243,15 @@ export function parseReview(text: string): Review {
       const at = readClock(cells[0])
       const t = clean(cells.slice(4).join(' | '))
       if (at === null || !t) continue
-      const w = Number(cells[3])
-      const path = cells[2]
+      const w = Number(cells[3].replace(/[<>\s]/g, ''))
+      const names = cells[2]
         .split(/\s*(?:>|›|»|\/)\s*/)
-        .map(clean)
+        .map((s) => clean(s.replace(/^[<[]+|[\]>]+$/g, '')))
         .filter(Boolean)
-        .slice(0, 3)
+      // A name is a few words. Where a model wrote the note over again as the last name of its
+      // branch, the branch ends before it (and a first name that long is cut short).
+      const wordy = names.findIndex((n) => n.length > NAME_MAX)
+      const path = (wordy < 0 ? names : wordy ? names.slice(0, wordy) : [names[0].slice(0, NAME_MAX)]).slice(0, part === 'notes' ? NOTE_DEEP : IDEA_DEEP)
       const who = person(cells[1])
       // A note runs to a sentence or two; an idea is one point.
       const one: Idea = { at, ...(who ? { who } : {}), path: path.length ? path : ['Other'], text: t.slice(0, part === 'notes' ? NOTE_MAX : 300), weight: w === 1 || w === 3 ? w : 2 }
@@ -307,16 +319,51 @@ const PART = 10 * 60_000
  * hour to read stops after a handful, or part way.
  */
 export function thinReview(review: Review, lines: readonly { at: number }[]): boolean {
-  if (lines.length < 2) return false
+  const talked = talkedIn(lines)
+  if (!talked) return false
   const start = lines[0].at
-  if (lines[lines.length - 1].at - start < 15 * 60_000) return false
-  const talk = new Map<number, number>()
-  for (const l of lines) talk.set(Math.floor((l.at - start) / STRETCH), (talk.get(Math.floor((l.at - start) / STRETCH)) ?? 0) + 1)
-  const talked = [...talk].filter(([, n]) => n >= 3).map(([k]) => k)
   const points = [...review.ideas, ...(review.notes ?? [])]
   if (points.length < (talked.length * STRETCH) / (4 * 60_000)) return true
   const covered = new Set(points.map((p) => Math.floor((p.at - start) / STRETCH)))
   return talked.filter((k) => covered.has(k)).length < talked.length / 2
+}
+
+/** The five-minute stretches of a meeting people talked in; null for a meeting under a quarter of an hour. */
+function talkedIn(lines: readonly { at: number }[]): number[] | null {
+  if (lines.length < 2) return null
+  const start = lines[0].at
+  if (lines[lines.length - 1].at - start < 15 * 60_000) return null
+  const talk = new Map<number, number>()
+  for (const l of lines) talk.set(Math.floor((l.at - start) / STRETCH), (talk.get(Math.floor((l.at - start) / STRETCH)) ?? 0) + 1)
+  return [...talk].filter(([, n]) => n >= 3).map(([k]) => k)
+}
+
+/**
+ * Whether a review's notes are few for how long the meeting went on: fewer than one for every
+ * three minutes of talk. The mind map is made from the notes, and one answer about hours of talk
+ * gives a few for each subject whatever was said: an afternoon's training came back as eleven
+ * subjects of three levels each. The map's notes are then written on their own, a part of the
+ * meeting at a time (see notesFrom), and the rest of the review stands as it is.
+ */
+export function fewNotes(review: Review, lines: readonly { at: number }[]): boolean {
+  const talked = talkedIn(lines)
+  return !!talked && (review.notes?.length ?? 0) < (talked.length * STRETCH) / (3 * 60_000)
+}
+
+/** A meeting with this much talk in it has its mind map written on its own, whatever its review's notes. */
+const MAP_APART_FROM = 30 * 60_000
+
+/**
+ * Whether a meeting's mind map is written on its own, a part of the meeting at a time (see
+ * notesFrom): a meeting with half an hour of talk or more, and a shorter one whose review wrote
+ * few notes. A review is asked for who said what, what it all came to and a summary besides, in a
+ * form whose notes sit two names deep, and gives a map of the same shape whatever the meeting
+ * was: a few subjects, a few topics in each. Asked for the notes alone, ten minutes at a time,
+ * a model writes what each part held, as deep as it went.
+ */
+export function mapApart(review: Review, lines: readonly { at: number }[]): boolean {
+  const talked = talkedIn(lines)
+  return !!talked && (talked.length * STRETCH >= MAP_APART_FROM || fewNotes(review, lines))
 }
 
 /** A meeting's lines in parts of about ten minutes each, in order; a last part too short to stand alone joins the one before. */
@@ -353,6 +400,100 @@ export function mergeParts(whole: Review, parts: readonly { review: Review; from
   const out: Review = { ...whole, ideas: ideas.length ? ideas.sort((a, b) => a.at - b.at) : whole.ideas, outcomes, renames, lineWho }
   if (notes.length) out.notes = notes
   return out
+}
+
+/**
+ * The notes in an answer that was asked for a part of a meeting's notes alone (the mind map's, see
+ * MEETING_MAP in ai/assistant.ts): its lines, read as a review's notes are, under a heading or
+ * without one, each kept inside the stretch the part covered.
+ */
+export function notesFrom(said: string, part?: { from: number; to: number }): Idea[] {
+  const notes = (parseReview(`Notes:\n${said}`).notes ?? []).map((i) => {
+    // The form's own words for a name, written down as one ("Main matter > Wikis"), name nothing.
+    const path = i.path.filter((p) => !SLOT_NAME.test(p))
+    return path.length === i.path.length ? i : { ...i, path: path.length ? path : ['Other'] }
+  })
+  return part ? notes.map((i) => (i.at < part.from || i.at > part.to ? { ...i, at: Math.min(part.to, Math.max(part.from, i.at)) } : i)) : notes
+}
+
+/** What the map's form calls the names on a branch: a model writes one down as a name now and then. */
+const SLOT_NAME = /^(?:the\s+)?(?:main\s+(?:matter|topic|subject)|topic|subject|part\s+of\s+(?:it|that))$/i
+
+/** How many notes a first name has to be on to say nothing: every one of at least this many. */
+const SHARED_FROM = 6
+
+/**
+ * Notes without a first name they all have: the meeting itself written as the one subject of
+ * everything (a model does this whatever it's told, and one wrote the word "subject"). It says
+ * nothing the middle of the map doesn't, and makes one branch of the whole map.
+ */
+export function withoutSharedHead(notes: readonly Idea[]): readonly Idea[] {
+  if (notes.length < SHARED_FROM) return notes
+  const head = notes[0].path[0].toLowerCase()
+  return notes.every((n) => n.path.length > 1 && n.path[0].toLowerCase() === head) ? notes.map((n) => ({ ...n, path: n.path.slice(1) })) : notes
+}
+
+/** A map's main branches (the first name of each note's path), in the order first written, each with how many notes are under it. */
+export function mainBranches(notes: readonly Idea[]): { name: string; notes: number }[] {
+  const out = new Map<string, { name: string; notes: number }>()
+  for (const n of notes) {
+    const key = n.path[0].toLowerCase()
+    const has = out.get(key)
+    if (has) has.notes++
+    else out.set(key, { name: n.path[0], notes: 1 })
+  }
+  return [...out.values()]
+}
+
+/** A branch with this many notes or fewer that a grouping leaves out goes with the others like it, under this name. */
+const STRAY_NOTES = 2
+export const STRAYS = 'Also covered'
+
+/** More main branches than this are put under a few main matters (see groupNotes). */
+export const MAIN_MOST = 9
+
+/**
+ * A big map's notes with their main branches put under a few main matters, as an answer to
+ * MEETING_MAP_GROUPS says: a main matter on a line of its own, then the branches under it, each
+ * on a line starting with a dash:
+ *
+ *     Drawing
+ *     - Flowcharts
+ *     - Sequence diagrams (14)
+ *
+ * A branch it doesn't mention stays where it is, and one under a main matter of its own name is
+ * that main matter. Where it leaves several branches of a note or two each unmentioned (a model
+ * passes over the small ones), those go together under one branch of their own, so that they
+ * aren't each a main branch of the map. An answer that places under half the branches, or leaves
+ * no fewer at the top than there were, or puts everything under one, changes nothing.
+ */
+export function groupNotes(notes: readonly Idea[], answer: string): readonly Idea[] {
+  const tops = mainBranches(notes)
+  const known = new Set(tops.map((t) => t.name.toLowerCase()))
+  const under = new Map<string, string>()
+  let matter = ''
+  for (const raw of answer.split('\n')) {
+    const line = raw.trim()
+    if (!line) continue
+    const item = /^[-*•]\s+(.+)$/.exec(line)
+    if (!item) {
+      // A main matter, however it was dressed: "## 1. **Drawing**:".
+      matter = clean(line.replace(/^#*\s*(?:\d+[.)]\s*)?/, '').replace(/[*_<>]+/g, '').replace(/[:：]\s*$/, '')).slice(0, NAME_MAX)
+      continue
+    }
+    const name = clean(item[1]).replace(/\s*\(\d+(?:\s+notes?)?\)$/i, '').toLowerCase()
+    if (matter && known.has(name) && !under.has(name)) under.set(name, matter)
+  }
+  const placed = (name: string) => under.get(name.toLowerCase()) ?? name
+  const after = new Set(tops.map((t) => placed(t.name).toLowerCase()))
+  if (under.size < tops.length / 2 || after.size >= tops.length || after.size < 2) return notes
+  const strays = tops.filter((t) => t.notes <= STRAY_NOTES && !under.has(t.name.toLowerCase()) && !after.has(STRAYS.toLowerCase()))
+  const stray = new Set(strays.length > 1 ? strays.map((t) => t.name.toLowerCase()) : [])
+  const matterOf = (name: string) => (stray.has(name.toLowerCase()) ? STRAYS : placed(name))
+  return notes.map((n) => {
+    const m = matterOf(n.path[0])
+    return m.toLowerCase() === n.path[0].toLowerCase() ? n : { ...n, path: [m, ...n.path].slice(0, NOTE_DEEP) }
+  })
 }
 
 /** A review with nothing in it yet. */
@@ -408,15 +549,29 @@ export function mapNotes(r: Review, detail: Detail): Idea[] {
 
 /**
  * The mind map of a meeting at a level of detail: its subject in the middle, a branch for each
- * concept, topics within them, and under those the meeting's notes (or its ideas, when it has no
- * notes), in the order written. `order` gives the note each node stands for (null for the subject
- * and the groups), in the order the map's nodes are made.
+ * concept, topics within them as deep as the notes go into each, and under those the meeting's
+ * notes (or its ideas, when it has no notes), in the order written. A fact or figure (weight 3)
+ * written straight after the note it rests on hangs from that note, not beside it. `order` gives
+ * the note each node stands for (null for the subject and the groups), in the order the map's
+ * nodes are made.
  */
 export function mapTree(r: Review, detail: Detail, subject: string): { tree: OutlineNode; order: (Idea | null)[] } {
   const root: OutlineNode = { text: subject, children: [] }
   const groups = new Map<string, OutlineNode>()
   const ideaOf = new Map<OutlineNode, Idea>()
-  for (const idea of mapNotes(r, detail)) {
+  const nests = !!r.notes?.length
+  // A first name every note has is the meeting over again: the notes' branches start after it.
+  const skip = r.notes?.length && withoutSharedHead(r.notes) !== r.notes ? 1 : 0
+  /** The last note that wasn't a fact or figure, and the map's node for it. */
+  let rests: { on: Idea; node: OutlineNode } | null = null
+  for (const whole of mapNotes(r, detail)) {
+    const idea = skip ? { ...whole, path: whole.path.slice(skip) } : whole
+    if (nests && idea.weight === 3 && rests && rests.on.path.length === idea.path.length && rests.on.path.every((p, k) => p.toLowerCase() === idea.path[k].toLowerCase())) {
+      const node: OutlineNode = { text: idea.text, children: [], ...(idea.who ? { who: [idea.who] } : {}) }
+      ideaOf.set(node, whole)
+      rests.node.children.push(node)
+      continue
+    }
     let at = root
     let key = ''
     for (const name of idea.path) {
@@ -430,8 +585,9 @@ export function mapTree(r: Review, detail: Detail, subject: string): { tree: Out
       at = g
     }
     const node: OutlineNode = { text: idea.text, children: [], ...(idea.who ? { who: [idea.who] } : {}) }
-    ideaOf.set(node, idea)
+    ideaOf.set(node, whole)
     at.children.push(node)
+    if (idea.weight !== 3) rests = { on: idea, node }
   }
   const order: (Idea | null)[] = []
   const walk = (n: OutlineNode) => {
@@ -683,20 +839,20 @@ export function cleanReview(raw: unknown): Review | null {
   const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object').slice(0, 2000) : [])
   const time = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.min(v, 1e9) : null)
   const kinds = new Set(Object.keys(OUTCOME_NAMES))
-  const read = (given: unknown, max: number): Idea[] => {
+  const read = (given: unknown, max: number, deep: number): Idea[] => {
     const out: Idea[] = []
     for (const i of list(given)) {
       const at = time(i.at)
       const text = str(i.text, max)
       if (at === null || !text) continue
-      const path = Array.isArray(i.path) ? i.path.map((p) => str(p, 80)).filter((p): p is string => !!p).slice(0, 3) : []
+      const path = Array.isArray(i.path) ? i.path.map((p) => str(p, 80)).filter((p): p is string => !!p).slice(0, deep) : []
       const who = str(i.who, 60)
       out.push({ at, text, path: path.length ? path : ['Other'], weight: i.weight === 1 || i.weight === 3 ? i.weight : 2, ...(who ? { who } : {}) })
     }
     return out
   }
-  const ideas = read(r.ideas, 300)
-  const notes = read(r.notes, NOTE_MAX)
+  const ideas = read(r.ideas, 300, IDEA_DEEP)
+  const notes = read(r.notes, NOTE_MAX, NOTE_DEEP)
   const outcomes: Outcome[] = []
   for (const o of list(r.outcomes)) {
     const text = str(o.text, 300)
@@ -742,5 +898,15 @@ export function correctSpeakers<L extends { at: number; who?: string; text?: str
   return { lines: out, renames }
 }
 
-/** How much of a meeting's views show at first: the main points, or for a long meeting the important ones. */
+/** How much of a meeting's speaker timeline shows at first: the main points, or for a long meeting the important ones. */
 export const firstDetail = (r: Review): Detail => (r.ideas.length > 80 ? 1 : 2)
+
+/** A mind map opens with at most this many notes: more than that is a board that's slow to move around. */
+export const MAP_MOST = 500
+
+/**
+ * How much of a meeting's mind map shows at first: all of its notes, the map being the notes, and
+ * a long meeting's big. One with more than a map can open with (hours of a dense training)
+ * starts a level down, or two: the rest is a pick of the frame's Map menu away.
+ */
+export const firstMapDetail = (r: Review): Detail => ([3, 2] as const).find((d) => mapNotes(r, d).length <= MAP_MOST) ?? 1

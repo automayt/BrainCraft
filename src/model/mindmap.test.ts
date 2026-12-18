@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { getItem, hiddenIds, subtree } from './board'
 import * as M from './mindmap'
+import { approxMeasure } from './approxMeasure'
 import { fakeMeasure } from './test-helpers'
 import { BRANCHES, type Board, type Item } from './types'
 import { emptyBoard } from './board'
@@ -111,6 +112,38 @@ describe('mind map layout', () => {
     // Adding to a collapsed node opens it again.
     ;[b] = M.addChild(b, a, undefined, 'A3')
     expect(node(b, a).collapsed).toBe(false)
+  })
+})
+
+describe('a note in a meeting’s mind map', () => {
+  it('wraps at a line that reads, where an idea with the same words wraps as ideas do', () => {
+    const said = 'Magnets: drop or drag a shape near another one and it snaps into line beside it, one gap away, and connects to it; hold Alt to place it freely.'
+    const outline = M.parseOutline(`Training\n\tFlowcharts\n\t\tAn idea\n\t\tA note\n\t\tA heading\n\t\tAn idea noted live\n\tA note of the first rank`)!
+    const [made] = M.createMapFromOutline(emptyBoard(), outline, { x: 0, y: 0 })
+    const tagged = (text: string, meeting?: Item['meeting']) => (i: Item) => (i.text === text ? { ...i, text: text.startsWith('An idea') || text.startsWith('A note') || text === 'A heading' ? said : i.text, ...(meeting ? { meeting } : {}) } : i)
+    let items = made.items
+    items = items.map(tagged('An idea'))
+    items = items.map(tagged('A note', { view: 'map', at: 60_000 }))
+    // A branch's name in a meeting's map is tagged too, with no moment of its own: it's laid out as an idea.
+    items = items.map(tagged('A heading', { view: 'map' }))
+    items = items.map(tagged('A note of the first rank', { view: 'map', at: 0 }))
+    // So is an idea among the notes taken as the meeting went on: those are a few words each.
+    items = items.map(tagged('An idea noted live', { view: 'made', at: 30_000 }))
+    const b = M.layoutAll({ ...made, items }, approxMeasure)
+    const [flow, idea, note, heading, live] = b.items.filter((i) => i.kind === 'mind').slice(1)
+    const first = b.items.find((i) => i.kind === 'mind' && i.meeting?.at === 0)!
+    expect(flow.text).toBe('Flowcharts')
+    const pad = 2 * M.nodeStyle(2).padX
+    expect(idea.w).toBeLessThanOrEqual(M.nodeStyle(2).maxText + pad)
+    expect(heading.w).toBe(idea.w)
+    expect(heading.h).toBe(idea.h)
+    expect([live.w, live.h]).toEqual([idea.w, idea.h])
+    expect(note.w).toBeGreaterThan(M.NOTE_TEXT * 0.8 + pad)
+    expect(note.w).toBeLessThanOrEqual(M.NOTE_TEXT + pad)
+    // Wider, so about half as tall: that is what keeps a map of hundreds of notes from being a column.
+    expect(note.h).toBeLessThan(idea.h * 0.65)
+    // A main branch keeps a main branch's width, whatever it is.
+    expect(first.w).toBeLessThanOrEqual(M.nodeStyle(1).maxText + 2 * M.nodeStyle(1).padX)
   })
 })
 

@@ -11,7 +11,7 @@ import * as B from '../model/board'
 import { clock, isIdeasTable } from '../model/meeting'
 import type { MeetingPicks } from '../model/meeting'
 import { type Detail, type Review, contentSig, handEdited, mapTree, outcomeRows, overviewText, renameIn, saidAround, speakerTimeline } from '../model/meetingReview'
-import { layoutAll, type Measure } from '../model/mindmap'
+import { layoutAll, type Measure, type OutlineNode } from '../model/mindmap'
 import { isIsoDay } from '../model/timeline'
 import type { Rect } from '../model/geom'
 import type { Board, Id, Item, MeetingView } from '../model/types'
@@ -40,7 +40,10 @@ export interface Polish {
   frame: Id
   title: string
   review: Review
+  /** How much the speaker timeline shows. */
   detail: Detail
+  /** How much the mind map shows (as the timeline, when not said: a frame from before the map had a level of its own). */
+  mapDetail?: Detail
   picks: MeetingPicks & { timeline?: boolean }
   /** How long the meeting went on (ms), and how long that is in words. */
   length: number
@@ -57,6 +60,14 @@ export interface Polish {
   /** Only these views are made again (showing another level of detail). */
   only?: readonly MeetingView[]
 }
+
+/** A map with more notes than this has its branches on both sides of its subject: on one side it's only ever taller. */
+const ONE_SIDE_MOST = 40
+/** Notes taken as the meeting went on are kept beside the review's map when they hold this many times what it does (and aren't few). */
+const LIVE_FAR_MORE = 3
+const LIVE_FEW = 60
+/** What the map is called when it's made beside the notes taken as the meeting went on. */
+export const MAP_BESIDE = 'the mind map (beside the notes taken as the meeting went on, which hold more than the review wrote)'
 
 const VIEW_NAMES: Record<MeetingView, string> = {
   overview: 'the overview',
@@ -176,17 +187,40 @@ export function polishMeeting(board: Board, o: Polish, measure: Measure): { boar
     const nodes = old.flatMap((r) => [...B.subtree(b, r.id)].map((id) => B.getItem(b, id)!).filter(Boolean))
     if (nodes.some(edited)) kept.push(VIEW_NAMES.map)
     else {
-      const box = old.length ? B.bounds(b, new Set(nodes.map((n) => n.id))) : null
-      if (old.length) b = B.remove(b, new Set(nodes.map((n) => n.id)))
-      const { tree, order } = mapTree(o.review, o.detail, o.title)
+      // The notes taken as the meeting went on are replaced by the review's, which say how things
+      // stood at the end. Not when they hold far more than all the review wrote (a smaller model's
+      // few lines about an afternoon): then they stay, and the review's map is made beside them.
+      const beside = live.length > 0 && nodes.length >= LIVE_FEW && mapTree(o.review, 3, o.title).order.length * LIVE_FAR_MORE < nodes.length
+      const box = old.length && !beside ? B.bounds(b, new Set(nodes.map((n) => n.id))) : null
+      if (box) b = B.remove(b, new Set(nodes.map((n) => n.id)))
+      const { tree, order } = mapTree(o.review, o.mapDetail ?? o.detail, o.title)
       const [r] = run([{ op: 'createMindMap', tree, at: box ? { x: box.x, y: box.y } : below() }])
       const ids = (r as { ids?: Id[] } | undefined)?.ids ?? []
+      // Each node says where it came from, before the map is laid out: a note is laid out wider than an idea.
+      ids.forEach((id, k) => {
+        const idea = order[k]
+        if (idea) b = B.updateItem(b, id, (i) => ({ ...i, description: source(idea.at, idea.who, o.lines) }))
+        retag(id, 'map', idea?.at)
+      })
       // All on the right, read like an outline: its left edge is the subject and stays put inside
-      // the frame however wide the ideas turn out once drawn.
+      // the frame however wide the ideas turn out once drawn. A big one is spread over both
+      // sides, the first branches on the right and the rest on the left, about as many notes each.
       const root = r?.id
       if (root !== undefined) {
         const at = B.getItem(b, root)!
-        b = B.updateItems(b, new Set(b.items.filter((i) => i.parent === root).map((i) => i.id)), (i) => ({ ...i, side: 'right' }))
+        const main = b.items.filter((i) => i.parent === root)
+        const notesUnder = (n: OutlineNode): number => (n.children.length ? n.children.reduce((sum, c) => sum + notesUnder(c), 0) : 1)
+        const sizes = tree.children.map(notesUnder)
+        const all = sizes.reduce((sum, n) => sum + n, 0)
+        let before = 0
+        const left = new Set<Id>()
+        if (all > ONE_SIDE_MOST)
+          main.forEach((m, k) => {
+            // A branch goes left once half the notes are on the right.
+            if (before + sizes[k] / 2 > all / 2) left.add(m.id)
+            before += sizes[k] ?? 0
+          })
+        b = B.updateItems(b, new Set(main.map((i) => i.id)), (i) => ({ ...i, side: left.has(i.id) ? 'left' : 'right' }))
         b = layoutAll(b, measure)
         const moved = B.getItem(b, root)!
         if (moved.x !== at.x || moved.y !== at.y) b = B.translate(b, B.subtree(b, root), at.x - moved.x, at.y - moved.y)
@@ -196,13 +230,8 @@ export function polishMeeting(board: Board, o: Polish, measure: Measure): { boar
         const now = box && B.bounds(b, B.subtree(b, root))
         if (box && now) b = B.translate(b, B.subtree(b, root), box.x - now.x, box.y - now.y)
       }
-      ids.forEach((id, k) => {
-        const idea = order[k]
-        if (idea) b = B.updateItem(b, id, (i) => ({ ...i, description: source(idea.at, idea.who, o.lines) }))
-        retag(id, 'map', idea?.at)
-      })
       if (!box && r?.id !== undefined) made.push(r.id)
-      if (r?.id !== undefined) did.push(VIEW_NAMES.map)
+      if (r?.id !== undefined) did.push(beside ? MAP_BESIDE : VIEW_NAMES.map)
     }
   }
 
@@ -240,7 +269,7 @@ export function polishMeeting(board: Board, o: Polish, measure: Measure): { boar
   b = was ? settle(b, o.frame, was, views) : arrange(b, o.frame, views)
   // Everything else the meeting made is fingerprinted too, so later reviews know what's been changed by hand.
   if (o.arrange) for (const i of members()) if (!i.meeting) b = B.updateItem(b, i.id, (x) => (o.touched?.has(x.id) ? x : tag(x, 'made')))
-  b = B.updateItem(b, o.frame, (f) => ({ ...f, text: o.title, meeting: { ...f.meeting, detail: o.detail } }))
+  b = B.updateItem(b, o.frame, (f) => ({ ...f, text: o.title, meeting: { ...f.meeting, detail: o.detail, ...(o.mapDetail ? { mapDetail: o.mapDetail } : {}) } }))
   return { board: b, kept, did }
 }
 

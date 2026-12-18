@@ -3,6 +3,8 @@ import { applyOps } from '../api/ops'
 import * as B from '../model/board'
 import { ALL_PICKS } from '../model/meeting'
 import { parseReview } from '../model/meetingReview'
+import { approxMeasure } from '../model/approxMeasure'
+import { NOTE_TEXT, layoutAll } from '../model/mindmap'
 import { fakeMeasure } from '../model/test-helpers'
 import type { Board, Id } from '../model/types'
 import { inFrame, polishMeeting, renameInFrame } from './meetingViews'
@@ -362,5 +364,128 @@ describe('one correction for a whole meeting', () => {
     // Still made by the review, so the next review may update them.
     const again = polish(renamed, frame, { arrange: false })
     expect(again.kept).toEqual([])
+  })
+})
+
+describe('a mind map with a level of its own, as big as the meeting', () => {
+  /** A review with so many subjects of so many notes each, a fact after every note. */
+  const big = (subjects: number, each: number) =>
+    parseReview(
+      `Title: Press training\nIdeas:\n- 0:30 | Jo | Press | 1 | The press was explained\n- 0:50 | Jo | Press | 2 | So was its feed\nNotes:\n${Array.from({ length: subjects }, (_, s) =>
+        Array.from({ length: each }, (_, k) => `- ${s}:${String(k).padStart(2, '0')} | Jo | Subject ${s} > Part ${k % 3} | ${k ? 2 : 1} | Note ${s}.${k}\n- ${s}:${String(k).padStart(2, '0')} | Jo | Subject ${s} > Part ${k % 3} | 3 | Fact ${s}.${k}`).join('\n'),
+      ).join('\n')}`,
+    )
+  const mapOf = (b: Board, frame: Id) => inFrame(b, frame).filter((i) => i.kind === 'mind' && i.meeting?.view === 'map')
+  const cards = (b: Board, frame: Id) => inFrame(b, frame).filter((i) => i.meeting?.view === 'timeline' && i.kind === 'sticky')
+
+  it('shows all its notes while the timeline shows what matters most, and remembers each level', () => {
+    const { b, frame } = meeting()
+    const out = polish(b, frame, { review: big(2, 3), detail: 1, mapDetail: 3 }).board
+    // The subject, 2 subjects, 3 parts each, and 6 notes with their 6 facts.
+    expect(mapOf(out, frame)).toHaveLength(1 + 2 + 6 + 12)
+    expect(cards(out, frame).map((c) => c.text)).toEqual(['The press was explained'])
+    expect(B.getItem(out, frame)!.meeting).toMatchObject({ detail: 1, mapDetail: 3 })
+    // A fact hangs from its note.
+    const fact = mapOf(out, frame).find((i) => i.text === 'Fact 1.2')!
+    expect(B.getItem(out, fact.parent!)!.text).toBe('Note 1.2')
+    // Shown at another level, only the map is made again, and the timeline's level stays.
+    const less = polish(out, frame, { review: big(2, 3), detail: 1, mapDetail: 1, arrange: false, only: ['map'] }).board
+    expect(mapOf(less, frame).filter((i) => /^(Note|Fact)/.test(i.text)).map((i) => i.text)).toEqual(['Note 0.0', 'Note 1.0'])
+    expect(cards(less, frame).map((c) => c.id)).toEqual(cards(out, frame).map((c) => c.id))
+    expect(B.getItem(less, frame)!.meeting).toMatchObject({ detail: 1, mapDetail: 1 })
+    // And the other way about.
+    const more = polish(less, frame, { review: big(2, 3), detail: 2, mapDetail: 1, arrange: false, only: ['timeline'] }).board
+    expect(cards(more, frame)).toHaveLength(2)
+    expect(mapOf(more, frame).map((i) => i.id)).toEqual(mapOf(less, frame).map((i) => i.id))
+  })
+
+  it('lays its notes out at the width a sentence reads at, from the first', () => {
+    const { b, frame } = meeting()
+    const long = 'Magnets: drop or drag a shape near another one and it snaps into line beside it, one gap away, and connects to it; hold Alt to place it freely.'
+    const r = parseReview(`Title: Press training\nIdeas:\n- 0:30 | Jo | Press | 1 | The press was explained\nNotes:\n- 0:40 | Jo | Press > Feed | 1 | ${long}`)
+    const out = polishMeeting(b, { frame, title: 'Press training', review: r, detail: 3, picks: ALL_PICKS, length: 240_000, howLong: '4 min', lines: [], people: ['Jo'], arrange: true }, approxMeasure).board
+    const note = mapOf(out, frame).find((i) => i.text === long)!
+    expect(note.w).toBeGreaterThan(NOTE_TEXT * 0.8)
+    // And it is the size it will keep: nothing moves when the board is next laid out.
+    expect(layoutAll(out, approxMeasure)).toBe(out)
+    // Made again at another level, the same.
+    const again = polishMeeting(out, { frame, title: 'Press training', review: r, detail: 3, mapDetail: 2, picks: ALL_PICKS, length: 240_000, howLong: '4 min', lines: [], people: ['Jo'], arrange: false, only: ['map'] }, approxMeasure).board
+    expect(mapOf(again, frame).find((i) => i.text === long)!.w).toBe(note.w)
+    expect(layoutAll(again, approxMeasure)).toBe(again)
+    // And it keeps the corner the old one had, measured as it is drawn.
+    const corner = (board: Board) => B.bounds(board, new Set(mapOf(board, frame).map((i) => i.id)))!
+    expect([corner(again).x, corner(again).y]).toEqual([corner(out).x, corner(out).y])
+  })
+
+  it('shows what the timeline shows on a frame from before it had a level of its own', () => {
+    const { b, frame } = meeting()
+    const out = polish(b, frame, { review: big(2, 3), detail: 1 }).board
+    expect(mapOf(out, frame).filter((i) => /^(Note|Fact)/.test(i.text))).toHaveLength(2)
+    expect(B.getItem(out, frame)!.meeting?.mapDetail).toBeUndefined()
+  })
+
+  it('keeps a small map on one side, and spreads a big one over both, about half its notes each', () => {
+    const sides = (review: ReturnType<typeof big>) => {
+      const { b, frame } = meeting()
+      const out = polish(b, frame, { review, mapDetail: 2 }).board
+      const root = mapOf(out, frame).find((i) => i.parent === undefined)!
+      const main = mapOf(out, frame).filter((i) => i.parent === root.id)
+      const notes = (id: Id): number => mapOf(out, frame).filter((i) => i.parent === id).reduce((n, i) => n + (i.text.startsWith('Note') ? 1 : notes(i.id)), 0)
+      return { root, out, frame, main: main.map((m) => `${m.text} ${m.side} ${notes(m.id)}`) }
+    }
+    // Forty notes: one side.
+    expect(sides(big(4, 10)).main).toEqual(['Subject 0 right 10', 'Subject 1 right 10', 'Subject 2 right 10', 'Subject 3 right 10'])
+    // More: the first branches on the right, the rest on the left.
+    const wide = sides(big(6, 10))
+    expect(wide.main).toEqual(['Subject 0 right 10', 'Subject 1 right 10', 'Subject 2 right 10', 'Subject 3 left 10', 'Subject 4 left 10', 'Subject 5 left 10'])
+    const box = (text: string) => mapOf(wide.out, wide.frame).find((i) => i.text === text)!
+    expect(box('Subject 0').x).toBeGreaterThan(wide.root.x)
+    expect(box('Subject 5').x + box('Subject 5').w).toBeLessThan(wide.root.x)
+    // Still inside its frame.
+    const f = B.getItem(wide.out, wide.frame)!
+    for (const i of mapOf(wide.out, wide.frame)) expect(i.x >= f.x && i.y >= f.y && i.x + i.w <= f.x + f.w && i.y + i.h <= f.y + f.h).toBe(true)
+    // One subject far bigger than the rest is never split, and the first always stays on the right.
+    const lopsided = parseReview(`Notes:\n${Array.from({ length: 50 }, (_, k) => `- 1:00 | Jo | Big | 2 | Note b${k}`).join('\n')}\n- 2:00 | Jo | Small | 2 | Note s`)
+    expect(sides(lopsided).main).toEqual(['Big right 50', 'Small left 1'])
+  })
+
+  it('keeps the notes taken as the meeting went on when they hold far more than the review wrote', () => {
+    /** A meeting whose live mind map has so many points. */
+    const withLive = (points: number) => {
+      const made = applyOps(B.emptyBoard(), [{ op: 'createMindMap', outline: `Press\n${Array.from({ length: points }, (_, k) => `- Live point ${k}`).join('\n')}`, at: { x: 0, y: 0 } }], ctx)
+      const framed = applyOps(made.board, [{ op: 'createFrame', title: 'Meeting', around: made.board.items.map((i) => i.id) }], ctx)
+      return { b: framed.board, frame: framed.results[0].id! as Id }
+    }
+    const few = big(2, 3)
+    // A hundred points, and a review that wrote twenty-one nodes' worth: both are there.
+    const kept = withLive(100)
+    const out = polish(kept.b, kept.frame, { review: few, mapDetail: 3 })
+    expect(out.did).toContain('the mind map (beside the notes taken as the meeting went on, which hold more than the review wrote)')
+    expect(out.kept).toEqual([])
+    const minds = inFrame(out.board, kept.frame).filter((i) => i.kind === 'mind')
+    expect(minds.filter((i) => i.text.startsWith('Live point'))).toHaveLength(100)
+    expect(minds.filter((i) => i.meeting?.view === 'map')).toHaveLength(21)
+    // Neither lies over the other.
+    const boxOf = (ids: typeof minds) => B.bounds(out.board, new Set(ids.map((i) => i.id)))!
+    const live = boxOf(minds.filter((i) => i.meeting?.view !== 'map'))
+    const map = boxOf(minds.filter((i) => i.meeting?.view === 'map'))
+    expect(live.x + live.w <= map.x || map.x + map.w <= live.x || live.y + live.h <= map.y || map.y + map.h <= live.y).toBe(true)
+    // Reviewed again, the map is made again and the live notes are still there, once.
+    const again = polish(out.board, kept.frame, { review: few, mapDetail: 3, arrange: false })
+    expect(again.did).toContain('the mind map')
+    expect(inFrame(again.board, kept.frame).filter((i) => i.text.startsWith('Live point'))).toHaveLength(100)
+    expect(inFrame(again.board, kept.frame).filter((i) => i.meeting?.view === 'map')).toHaveLength(21)
+    // Judged by all the review wrote (three times its 21 nodes), not by the level shown.
+    const count = (m: { b: Board; frame: Id }) => inFrame(m.b, m.frame).filter((i) => i.kind === 'mind').length
+    const shown = withLive(62 - (count(withLive(62)) - 63))
+    expect(count(shown)).toBe(63)
+    expect(polish(shown.b, shown.frame, { review: few, mapDetail: 1 }).did).toContain('the mind map')
+    const one = withLive(63 - (count(withLive(62)) - 63))
+    expect(polish(one.b, one.frame, { review: few, mapDetail: 1 }).did).not.toContain('the mind map')
+    // A few live notes are replaced as before, however little the review wrote.
+    const some = withLive(40)
+    const replaced = polish(some.b, some.frame, { review: parseReview('Notes:\n- 1:00 | Jo | Press | 1 | One note'), mapDetail: 3 })
+    expect(replaced.did).toContain('the mind map')
+    expect(inFrame(replaced.board, some.frame).filter((i) => i.text.startsWith('Live point'))).toHaveLength(0)
   })
 })

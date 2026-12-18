@@ -196,8 +196,9 @@ the notes on the board as the meeting goes.
 - It keeps shaping them:
   - the notes themselves are a mind map, with the meeting's subject in the
     middle, a branch for each main concept, topics within those, and the
-    points under them, grouped by meaning; a branch with more than about
-    seven points is split into topics;
+    points under them, grouped by meaning. It's as deep as the subject goes:
+    something gone into at length is divided further, and something small
+    isn't. A branch with more than about seven points is split into topics;
   - what people describe gets drawn as soon as there's enough of it, and
     redrawn as they go on: the steps of a process as a flowchart, who sends
     what to whom as a sequence diagram, dates and phases as a timeline,
@@ -384,9 +385,15 @@ the notes on the board as the meeting goes.
   - the **Decisions and actions** table and the **Actions** board, from the
     same outcomes;
   - the **mind map**, made from those notes (it replaces the one made as
-    the meeting went), grouped by concept
-    and topic, reading left to right like an outline (fold a branch with its
-    − button, or /);
+    the meeting went), grouped by concept and topic, and as deep as the
+    meeting went into each: a matter gone into at length is divided into its
+    parts and theirs, down to seven levels, and one that was only touched on
+    is a branch with a note or two. A fact or figure hangs from the note it
+    rests on. A note is a sentence or two, so it's laid out wider than an
+    idea (a line of about sixty-five letters), with who said it on its
+    corner. A small map reads left to right like an outline; one of more
+    than forty notes spreads to both sides of its middle (fold a branch with
+    its − button, or /);
   - the **speaker timeline**, made from the points people made: who raised
     what, and when, including what was later overturned.
 
@@ -450,10 +457,33 @@ the notes on the board as the meeting goes.
     summary are then written from what the parts came to, which is far
     shorter than what was said. The message says "Gone through in 40 parts,
     because the meeting is more than the model can read at once".
-- **Detail.** The frame's **Detail** menu shows the mind map and the speaker
-  timeline at **Important** (only what matters most), **Normal** or
-  **Verbose** (every idea). A long meeting starts at Important. The
-  transcript always keeps every word.
+  - **The mind map of a long meeting is written on its own.** One answer
+    about hours of talk holds a few notes for each subject whatever was
+    said, and a map made from those is the same small shape for an
+    afternoon's training as for a short call. So a meeting with half an hour
+    of talk or more (and a shorter one whose review wrote fewer notes than
+    one for every three minutes) is gone through again in ten-minute parts
+    for its notes alone: a note for each
+    thing worth knowing, each on a branch as deep as the talk went. Every
+    part is told the main matters so far, so the parts build one map (told
+    every branch, a smaller model files what's new under whichever it saw
+    most of). When that leaves more than nine branches around the middle,
+    one more answer puts them under a few main matters, and the branches of
+    a note or two that it passes over go together under **Also covered**.
+    The form's own words written down as a name ("Main matter > Wikis") are
+    left out. Who said what, the outcomes and the
+    summary stay as the review had them. The message says "Its mind map was
+    written a part of the meeting at a time (30 parts)", and says when the
+    model still wrote few notes.
+  - **Notes taken as the meeting went on aren't thrown away for a smaller
+    map.** When they hold more than three times what the review wrote (and
+    at least sixty ideas), they stay, and the review's map goes beside them.
+- **Detail.** The frame has a menu for each: **Map** and **Timeline** show
+  the mind map and the speaker timeline at **Important** (only what matters
+  most), **Normal** or **Verbose** (everything, with the facts and figures).
+  The map starts with everything, unless that is more than 500 notes: then
+  it opens a level down (the message says so), and the Map menu shows the
+  rest. A long meeting's timeline starts at Important. The transcript always keeps every word.
 - **Where an idea came from.** Each idea in the mind map and timeline says
   who said it, when, and their words (in its description, Alt C); select it
   and **▶ From 4:05** plays the meeting back from that moment.

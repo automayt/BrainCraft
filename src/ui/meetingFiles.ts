@@ -6,14 +6,14 @@
  */
 
 import type { Editor } from '../editor/Editor'
-import { MEETING_REVIEW, REVIEW_EXAMPLES } from '../ai/assistant'
+import { MAP_EXAMPLES, MEETING_MAP, MEETING_MAP_GROUPS, MEETING_REVIEW, REVIEW_EXAMPLES } from '../ai/assistant'
 import { withBrief } from '../ai/brief'
 import { askOnce } from '../ai/once'
 import { clipped, saysTooLong } from '../ai/thread'
 import { getFile } from '../model/files'
 import { ALL_PICKS, type MeetingPicks, clock, howLong, joinFragments, transcriptText, unnamedVoice } from '../model/meeting'
 import { type MeetingRecord, readRecord } from '../model/meetingReplay'
-import { type Detail, DETAILS, type Review, cameBack, correctSpeakers, digestOf, firstDetail, mergeParts, noReview, parseReview, partsOf, peopleOf, renameInReview, reviewFrom, thinReview, unfinished, withoutExamples } from '../model/meetingReview'
+import { type Detail, DETAILS, type Idea, MAIN_MOST, type Review, cameBack, correctSpeakers, digestOf, fewNotes, firstDetail, firstMapDetail, mapApart, mapNotes, groupNotes, mainBranches, mergeParts, noReview, notesFrom, withoutSharedHead, parseReview, partsOf, peopleOf, renameInReview, reviewFrom, thinReview, unfinished, withoutExamples } from '../model/meetingReview'
 import type { Id } from '../model/types'
 import type { Workspace } from '../store/workspace'
 
@@ -121,7 +121,7 @@ const listed = (names: readonly string[]) => (names.length > 2 ? `${names.slice(
  * someone had changed it by hand. A review takes minutes and is waited for elsewhere, so this
  * stays on screen until it's closed (see Toast).
  */
-export function reviewedLine(title: string, o: { did: readonly string[]; kept: readonly string[]; cut?: boolean; parts?: number; thin?: boolean; long?: boolean }): string {
+export function reviewedLine(title: string, o: { did: readonly string[]; kept: readonly string[]; cut?: boolean; parts?: number; thin?: boolean; long?: boolean; map?: number; few?: boolean; shown?: { level: string; of: number } }): string {
   const made = o.did.length ? `: ${listed(o.did)} ${o.did.length > 1 ? 'are' : 'is'} made from it now` : o.kept.length ? '' : ': nothing in it needed changing'
   const left = o.kept.length ? `${made ? ';' : ':'} left ${listed(o.kept)} as you changed ${o.kept.length > 1 ? 'them' : 'it'}` : ''
   // An answer that still ran out of room may be missing the end of the meeting: said, not passed over.
@@ -132,7 +132,15 @@ export function reviewedLine(title: string, o: { did: readonly string[]; kept: r
     : o.parts
       ? `. Gone through in ${o.parts} parts, because ${o.long ? 'the meeting is more than the model can read at once' : 'the model’s first answer left most of the meeting out'}`
       : ''
-  return `Reviewed “${title}”${made}${left}${short}${little}`
+  // The mind map of a long meeting is written on its own; and said when that still came to little.
+  const map = o.map
+    ? `. Its mind map was written a part of the meeting at a time (${o.map} parts), so that all of a meeting this long is on it`
+    : o.few && !o.thin
+      ? '. The model wrote few notes for a meeting this long, so its mind map is small: a more capable model would make more of it'
+      : ''
+  // A map that shows less than all its notes says so, and where the rest is.
+  const shown = o.shown ? `. The map shows ${o.shown.level.toLowerCase()} detail of its ${o.shown.of} notes: the frame’s Map menu shows more` : ''
+  return `Reviewed “${title}”${made}${left}${short}${little}${map}${shown}`
 }
 
 /** How many of the subjects named so far a part of a meeting is told about. */
@@ -171,6 +179,58 @@ async function reviewInParts(ws: Workspace, editor: Editor, system: string, reco
   }
   const more = done.reduce((n, p) => n + points(p.review), 0) > points(whole)
   return more ? { review: mergeParts(whole, done), parts: done.length } : { review: whole, parts: 0 }
+}
+
+/** How many of the main matters so far a part of a meeting is told when its notes are written. */
+const MATTERS_TOLD = 30
+
+/**
+ * The mind map of a long meeting, written on its own: when a review's notes are few for the
+ * meeting's length (see fewNotes), the meeting is gone through in parts of about ten minutes for
+ * its notes alone, by instructions that are only about the map (MEETING_MAP): a note for each
+ * thing worth knowing, on a branch as deep as the talk went. Each part reads the transcript as
+ * the review corrected it and is told the main matters so far, so that the parts build one map. More
+ * main branches than can be taken in are then put under a few main matters, in one more answer.
+ *
+ * Who said what when, what the meeting came to and its summary stand as the review has them. A
+ * part that fails ends it, and what the parts before it gave still counts; parts that give no
+ * more notes than the review had leave it as it was.
+ */
+async function writeMap(ws: Workspace, editor: Editor, given: MeetingRecord, review: Review): Promise<{ review: Review; parts: number }> {
+  const record = { ...given, lines: correctSpeakers(given.lines, review).lines }
+  const chunks = partsOf(record.lines)
+  const system = withBrief(MEETING_MAP, editor.board.brief)
+  const had = review.notes ?? []
+  let notes: Idea[] = []
+  let parts = 0
+  for (const [k, lines] of chunks.entries()) {
+    editor.setStatus(`Writing the meeting’s mind map a part at a time, so that all of a meeting this long is on it (${k + 1} of ${chunks.length})…`)
+    const from = lines[0].at
+    const to = lines[lines.length - 1].at
+    // Only the main matters: told every branch so far, a smaller model files what's new under
+    // whichever of them it saw most of.
+    const matters = mainBranches([...had, ...notes]).map((m) => m.name)
+    const note = `[This is part ${k + 1} of ${chunks.length} of the meeting: ${clock(from)} to ${clock(to)}.${matters.length ? ` The main matters so far: ${matters.slice(-MATTERS_TOLD).join('; ')}.` : ''}]`
+    try {
+      const said = await askOnce(ws.server, system, `${reviewText(record, lines)}\n\n${note}`, undefined, { use: 'review' })
+      const got = notesFrom(withoutExamples(said, MAP_EXAMPLES), { from, to })
+      if (got.length) {
+        notes.push(...got)
+        parts++
+      }
+    } catch {
+      break
+    }
+  }
+  if (notes.length <= had.length) return { review, parts: 0 }
+  notes = [...withoutSharedHead(notes)]
+  const tops = mainBranches(notes)
+  if (tops.length > MAIN_MOST) {
+    editor.setStatus('Putting the mind map’s branches in order…')
+    const said = await askOnce(ws.server, MEETING_MAP_GROUPS, tops.map((t) => `- ${t.name} (${t.notes})`).join('\n'), undefined, { use: 'review' }).catch(() => '')
+    notes = [...groupNotes(notes, said)]
+  }
+  return { review: { ...review, notes }, parts }
 }
 
 /**
@@ -232,7 +292,10 @@ export async function reviewMeeting(ws: Workspace, editor: Editor, frame: Id, o:
     // read at once is gone through in parts instead.
     const whole = !first?.review ? await reviewLong(ws, editor, system, got) : thinReview(first.review, got.lines) ? await reviewInParts(ws, editor, system, got, first.review) : { review: first.review, parts: 0 }
     if (!whole) return editor.setStatus('Couldn’t review the meeting: it’s more than the model can read at once, and going through it in parts gave nothing. Its notes are as they were')
-    const review = whole.review
+    // A long meeting, or one whose notes are few for its length: its mind map is made from the
+    // notes, so they are written on their own, a part at a time. Everything else in the review stands.
+    const mapped = mapApart(whole.review, got.lines) ? await writeMap(ws, editor, got, whole.review) : { review: whole.review, parts: 0 }
+    const review = mapped.review
     // Who spoke, corrected once for everything.
     const fixed = correctSpeakers(got.lines, review)
     for (const r of fixed.renames) editor.renameInMeeting(frame, r.from, r.to)
@@ -241,6 +304,9 @@ export async function reviewMeeting(ws: Workspace, editor: Editor, frame: Id, o:
     const picks = { ...ALL_PICKS, ...got.picks, ...o.picks }
     const at = editor.board.items.find((i) => i.id === frame)
     const detail = at?.meeting?.detail ?? firstDetail(review)
+    // The mind map shows all its notes unless another level was picked for it: a long meeting's
+    // timeline starts with what matters most, and its map is the whole of the notes.
+    const mapDetail = at?.meeting?.mapDetail ?? firstMapDetail(review)
     // Never reviewed yet (a frame's level of detail is set by its first review): this is the first.
     const never = at?.meeting?.detail === undefined
     const out = editor.polishMeeting({
@@ -248,6 +314,7 @@ export async function reviewMeeting(ws: Workspace, editor: Editor, frame: Id, o:
       title,
       review,
       detail,
+      mapDetail,
       picks,
       length: got.length,
       howLong: howLong(got.length),
@@ -260,7 +327,7 @@ export async function reviewMeeting(ws: Workspace, editor: Editor, frame: Id, o:
     if (out === null) return editor.setStatus('Couldn’t use the meeting’s review: its frame is gone')
     touchedThen.delete(frame)
     await saveRecord(ws, editor, frame, { ...got, v: 2, title, lines, review, picks })
-    editor.setStatus(reviewedLine(title, { ...out, cut, parts: whole.parts, thin: thinReview(review, got.lines), long: !first }))
+    editor.setStatus(reviewedLine(title, { ...out, cut, parts: whole.parts, thin: thinReview(review, got.lines), long: !first, map: mapped.parts, few: fewNotes(review, got.lines), shown: mapDetail < 3 && mapNotes(review, mapDetail).length < (review.notes?.length ?? 0) ? { level: DETAILS.find((d) => d.level === mapDetail)?.name ?? '', of: review.notes!.length } : undefined }))
   } catch (err) {
     editor.setStatus(`Couldn’t review the meeting (${(err as Error).message}); its notes are as they were`)
   } finally {
@@ -268,26 +335,31 @@ export async function reviewMeeting(ws: Workspace, editor: Editor, frame: Id, o:
   }
 }
 
-/** Shows a meeting's mind map and speaker timeline at another level of detail (the transcript keeps every word). */
-export async function showDetail(ws: Workspace, editor: Editor, frame: Id, detail: Detail) {
+/** How much a meeting's mind map shows: the level picked for it, or the timeline's on a frame from before it had one of its own. */
+export const mapDetailOf = (frame: { meeting?: { detail?: Detail; mapDetail?: Detail } } | undefined): Detail | undefined => frame?.meeting?.mapDetail ?? frame?.meeting?.detail
+
+/** Shows a meeting's mind map or its speaker timeline at another level of detail (the transcript keeps every word). */
+export async function showDetail(ws: Workspace, editor: Editor, frame: Id, detail: Detail, view: 'map' | 'timeline') {
   const record = await recordOf(ws, editor, frame)
   if (typeof record === 'string') return editor.setStatus(record)
   if (!record.review) return editor.setStatus('Review this meeting first: its views are made from the review')
+  const at = editor.board.items.find((i) => i.id === frame)
   const kept = editor.polishMeeting({
     frame,
-    title: editor.board.items.find((i) => i.id === frame)?.text || record.title,
+    title: at?.text || record.title,
     review: record.review,
-    detail,
+    detail: view === 'timeline' ? detail : (at?.meeting?.detail ?? detail),
+    mapDetail: view === 'map' ? detail : mapDetailOf(at),
     picks: { ...ALL_PICKS, ...record.picks },
     length: record.length,
     howLong: howLong(record.length),
     lines: record.lines,
     people: peopleOf(record.review, record.lines),
     arrange: false,
-    only: ['map', 'timeline'],
+    only: [view],
   })?.kept ?? null
   const name = DETAILS.find((d) => d.level === detail)?.name ?? ''
-  if (kept !== null) editor.setStatus(kept.length ? `Showing ${name.toLowerCase()} detail; left ${kept.join(' and ')} as you changed ${kept.length > 1 ? 'them' : 'it'}` : `Showing ${name.toLowerCase()} detail`)
+  if (kept !== null) editor.setStatus(kept.length ? `Left ${kept.join(' and ')} as you changed it` : `${view === 'map' ? 'The mind map' : 'The speaker timeline'} shows ${name.toLowerCase()} detail`)
 }
 
 /** Everyone who spoke in a meeting, as its record has them. */
@@ -327,6 +399,7 @@ export async function renamePerson(ws: Workspace, editor: Editor, frame: Id, fro
         title: at?.text || record.title,
         review,
         detail: at?.meeting?.detail ?? firstDetail(review),
+        mapDetail: mapDetailOf(at),
         picks: { ...ALL_PICKS, ...record.picks },
         length: record.length,
         howLong: howLong(record.length),

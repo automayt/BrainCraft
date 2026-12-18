@@ -15134,6 +15134,14 @@ button.inbox-entry:focus-visible {
   box-shadow: 0 0 0 2px var(--canvas);
 }
 
+/* On an idea's corner in a mind map: under it would cover the idea below. */
+.time-mark.on-corner .time-avatar {
+  width: 16px;
+  height: 16px;
+  font-size: 8px;
+  box-shadow: 0 0 0 1.5px var(--canvas);
+}
+
 .time-mark .time-avatar + .time-avatar {
   margin-left: -6px;
 }

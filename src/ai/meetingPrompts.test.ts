@@ -4,8 +4,8 @@ import { applyOps } from '../api/ops'
 import { emptyBoard } from '../model/board'
 import { IDEAS_TITLE, agendaOf, ideasOf } from '../model/meeting'
 import { fakeMeasure } from '../model/test-helpers'
-import { MEETING_AGENDA, MEETING_NOTE, MEETING_REVIEW, REVIEW_EXAMPLES } from './assistant'
-import { nothingIn, parseReview, withoutExamples } from '../model/meetingReview'
+import { MAP_EXAMPLES, MEETING_AGENDA, MEETING_MAP, MEETING_MAP_GROUPS, MEETING_NOTE, MEETING_REVIEW, REVIEW_EXAMPLES } from './assistant'
+import { groupNotes, nothingIn, notesFrom, parseReview, withoutExamples } from '../model/meetingReview'
 
 describe('the agenda and the ideas to bring up, as the assistant is asked for them', () => {
   it('are asked for by the names and columns they’re read by', () => {
@@ -72,8 +72,11 @@ describe('the review of a meeting, as the assistant is asked for it', () => {
     expect(MEETING_REVIEW).toContain('Go subject by subject, not through the meeting in order')
     expect(MEETING_REVIEW).toContain('appears only inside the note on what replaced it')
     expect(MEETING_REVIEW).toContain('no note contradicts another')
-    // The figures the notes rest on are kept, as notes that show at the fullest detail.
+    // The figures the notes rest on are kept, each straight after the note it rests on (the map hangs it from that note).
     expect(MEETING_REVIEW).toContain('no number, name or date a reader would need is lost')
+    expect(MEETING_REVIEW).toContain('written straight after the note it rests on')
+    // A note's branch goes deeper where the meeting did.
+    expect(MEETING_REVIEW).toContain('where the meeting went into a topic in depth, a further name or two after it')
     expect(MEETING_REVIEW.indexOf('\nNotes:\n')).toBeGreaterThan(MEETING_REVIEW.indexOf('\nIdeas:\n'))
     expect(MEETING_REVIEW.indexOf('\nSummary:\n')).toBeGreaterThan(MEETING_REVIEW.indexOf('\nNotes:\n'))
     // The summary makes sense of the whole meeting, and isn't the lists over again.
@@ -101,6 +104,59 @@ describe('the review of a meeting, as the assistant is asked for it', () => {
     expect(REVIEW_EXAMPLES).toHaveLength(12)
     expect(nothingIn(parseReview(withoutExamples(form, REVIEW_EXAMPLES)))).toBe(true)
     expect(parseReview(withoutExamples(form, REVIEW_EXAMPLES))).toEqual({ ideas: [], outcomes: [], renames: [], lineWho: [] })
+  })
+})
+
+describe('the notes of a long meeting’s mind map, as the assistant is asked for them', () => {
+  it('asks for a note for each thing worth knowing, on a branch as deep as the talk went', () => {
+    // As many notes as there's to know, a training's most of all, and no fewer for a long meeting.
+    expect(MEETING_MAP).toContain('one for each thing explained')
+    expect(MEETING_MAP).toContain('never to fewer than one for every two minutes')
+    // And not a note for every sentence: hours of that is more than a map can hold.
+    expect(MEETING_MAP).toContain('between eight and twenty notes')
+    expect(MEETING_MAP).toContain('a note is a whole point, not one sentence of the talk')
+    // Names are names, a new matter gets a branch of its own, and the weight is the number alone.
+    expect(MEETING_MAP).toContain('never a sentence, and never the note over again')
+    expect(MEETING_MAP).toContain('never put a note under a matter it isn\'t part of because the matter is there')
+    expect(MEETING_MAP).toContain('written as the number alone')
+    // Branches differ in depth, and follow how the thing is put together.
+    expect(MEETING_MAP).toContain('As deep as the talk went and no deeper, so the paths differ in length')
+    expect(MEETING_MAP).toContain('never more than six')
+    expect(MEETING_MAP).toContain('is divided into its parts instead')
+    // The parts build one map: the same branches in the same words.
+    expect(MEETING_MAP).toContain('When you\'re told the main matters so far, put a note under one of them, in the same words, only when it is about that matter')
+    // Never the meeting itself as the branch of everything, nor the form's own words.
+    expect(MEETING_MAP).toContain('never the meeting as a whole')
+    // A figure goes straight after the note it rests on: the map hangs it from that note.
+    expect(MEETING_MAP).toContain('written straight after the note it rests on')
+    expect(MEETING_MAP).toContain('Add nothing that wasn\'t said')
+    // The live notes aren't held to a number of levels either.
+    expect(MEETING_NOTE).toContain('as deep as the subject goes')
+    expect(MEETING_NOTE).not.toContain('three or four levels')
+  })
+
+  it('reads back its form once the slots are filled in, and nothing of it copied as it is', () => {
+    const form = MEETING_MAP.slice(MEETING_MAP.indexOf('Notes:\n- <time>'), MEETING_MAP.indexOf('\n\nThe notes are what'))
+    const fill: Record<string, string> = { '<time>': '4:05', '<who>': 'Brian', '<main matter>': 'Press', '<topic>': 'Feed', '<part of it>': 'Rollers', '<part of that>': 'Tension', '<1, 2 or 3>': '2' }
+    expect(notesFrom(form.replace(/<[^<>|\n]+>/g, (slot) => fill[slot] ?? slot.slice(1, -1)))).toEqual([
+      { at: 245_000, who: 'Brian', path: ['Press', 'Feed'], weight: 2, text: 'the note: a sentence or two' },
+      { at: 245_000, who: 'Brian', path: ['Press', 'Feed', 'Rollers', 'Tension'], weight: 2, text: 'the note: a sentence or two' },
+    ])
+    // Its lines have nothing that could pass for something said, and one copied back is taken out.
+    expect(MAP_EXAMPLES).toEqual(form.split('\n').filter((l) => l.includes('<')))
+    expect(MAP_EXAMPLES).toHaveLength(2)
+    expect(notesFrom(withoutExamples(form, MAP_EXAMPLES))).toEqual([])
+  })
+
+  it('asks for a big map’s branches under a few main matters, in the form that’s read', () => {
+    expect(MEETING_MAP_GROUPS).toContain('between four and nine')
+    expect(MEETING_MAP_GROUPS).toContain('exactly as it was given, without its number')
+    const form = MEETING_MAP_GROUPS.slice(MEETING_MAP_GROUPS.indexOf('<a main matter>'), MEETING_MAP_GROUPS.indexOf('\n\nEvery branch'))
+    const names = ['Feed', 'Plate', 'Guard', 'Cleaning']
+    let k = 0
+    const answer = form.replace(/<a main matter>/, 'Paper').replace(/<another main matter>/, 'Care').replace(/<a branch, exactly as given>/g, () => names[k++])
+    const notes = names.map((n) => ({ at: 0, path: [n], text: 'x', weight: 2 as const }))
+    expect(groupNotes(notes, answer).map((n) => n.path.join(' > '))).toEqual(['Paper > Feed', 'Paper > Plate', 'Care > Guard', 'Cleaning'])
   })
 })
 

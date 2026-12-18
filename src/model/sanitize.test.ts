@@ -62,3 +62,14 @@ describe('untrusted board data', () => {
     expect(loaded.icon).toBeUndefined()
   })
 })
+
+describe('a meeting frame’s levels of detail, from a board that came from somewhere else', () => {
+  it('keeps the map’s and the timeline’s levels when each is 1, 2 or 3, and nothing else', () => {
+    const frame = (meeting: unknown) => cleanItem({ ...newItem('frame', { x: 0, y: 0, w: 400, h: 300 }), id: 7, meeting } as unknown as Item)!
+    expect(frame({ detail: 1, mapDetail: 3 }).meeting).toEqual({ detail: 1, mapDetail: 3 })
+    expect(frame({ detail: 2, mapDetail: 2, extra: 'x' }).meeting).toEqual({ detail: 2, mapDetail: 2 })
+    expect(frame({ detail: 2, mapDetail: 9 }).meeting).toEqual({ detail: 2 })
+    expect(frame({ detail: 2, mapDetail: '3' }).meeting).toEqual({ detail: 2 })
+    expect(frame({ mapDetail: 0 }).meeting).toBeUndefined()
+  })
+})

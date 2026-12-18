@@ -249,3 +249,17 @@ describe('time through operations', () => {
     expect(JSON.stringify(readBoard(b, ['time'], new URLSearchParams())!.body)).not.toContain('secret idea')
   })
 })
+
+describe('where an object’s mark goes', () => {
+  const idea = { kind: 'mind', parent: 1, x: 100, y: 200, w: 300, h: 40 }
+  it('is on an idea’s top right corner when it only shows people, and under everything else', () => {
+    // On the corner: over the idea's own padding and the gap above, whatever the zoom, so it never covers the idea below.
+    expect(T.markPlace(idea, 1, true)).toEqual({ x: 393, y: 191, corner: true })
+    expect(T.markPlace(idea, 3, true)).toEqual({ x: 393, y: 191, corner: true })
+    expect(191 + T.CORNER_MARK).toBeLessThanOrEqual(idea.y + 7)
+    // With time or an estimate to show it's too long for a corner; a map's middle and other objects have room under them.
+    expect(T.markPlace(idea, 1, false)).toEqual({ x: 100, y: 244, corner: false })
+    expect(T.markPlace({ ...idea, parent: undefined }, 1, true)).toEqual({ x: 100, y: 244, corner: false })
+    expect(T.markPlace({ ...idea, kind: 'sticky' }, 2, true)).toEqual({ x: 100, y: 248, corner: false })
+  })
+})

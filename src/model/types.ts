@@ -487,7 +487,7 @@ export interface Item extends Rect {
    * `meetingReview.ts`): which view it belongs to, the fingerprint it was made with (a hand edit
    * changes it, and a later review leaves it alone), and for an idea, when in the meeting it was said.
    */
-  meeting?: { replay?: string; detail?: 1 | 2 | 3; view?: MeetingView; sig?: string; at?: number }
+  meeting?: { replay?: string; detail?: 1 | 2 | 3; mapDetail?: 1 | 2 | 3; view?: MeetingView; sig?: string; at?: number }
   /** Set only on the copy drawn for someone a hidden note is hidden from; never saved. */
   masked?: boolean
 }
