@@ -143,6 +143,8 @@ listed in `/api/docs`.
 | `GET /api/boards/{id}/files/{file}/text` | edit or view | The words read out of it, as Markdown. |
 | `PUT /api/boards/{id}/files/{file}` (and `…/text`) | edit | Keeps a file's bytes (the body, with its Content-Type) or its words. Files are stored under `BRAINCRAFT_DATA/files/`. |
 | `DELETE /api/boards/{id}/files/{file}` | edit | Deletes a file's bytes and words. |
+| `GET /api/boards/{id}/guest` | a guest link's key as the bearer token (accounts) | Whether the guest link still works: `{"ok": true}`, or 404 for a link that's off, run out or wrong. With the same key, a guest reads the board's files and joins `…/live?key=` to watch; nothing else answers to it. |
+| `GET /api/admin/guest-links` | admins (accounts) | Every board and wiki with a guest link: who answers for it, when it ends, how often it was opened, and whether it has stopped working. |
 | `GET /api/boards/{id}/people` | edit or view (accounts) | Who can open the board, to @mention: names and ids (emails for people who may see everyone). |
 | `GET`, `PUT`, `DELETE /api/assistant/thread` | signed in, may use the AI (accounts) | Your own conversation with the assistant, kept so it follows you to any device (`DELETE` forgets it). Stored under `BRAINCRAFT_DATA/accounts/threads/`. |
 | `GET`, `PUT /api/assistant/settings` | signed in, may use the AI (accounts) | Your own assistant settings (`{"settings": …}`, `null` when none): which of the server's choices, the model, your own model server's address, what reviews meetings, and when they were last changed. Keys and passwords are left out even when sent. Stored beside the conversation as `<user id>.settings.json`. |

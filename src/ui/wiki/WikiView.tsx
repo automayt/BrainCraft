@@ -396,7 +396,9 @@ function PageView({ page, editing, setEditing }: { page: Page; editing: boolean;
       <WikiCatchUp onShowChanges={(id) => editor.showChanges(id)} />
       {editor.readOnly ? (
         <p className="wiki-readonly muted" role="status">
-          {ws.readOnly ? 'A shared copy of this wiki: read it here, or save your own copy to write in it.' : ws.liveInfo?.account
+          {ws.readOnly ? 'A shared copy of this wiki: read it here, or save your own copy to write in it.' : ws.liveInfo?.guest
+            ? 'You’re reading this wiki by a guest link: you can look around it, not write in it.'
+            : ws.liveInfo?.account
               ? 'You’re reading this wiki. Ask whoever manages it for edit access to write in it.'
               : 'You’re reading this wiki. Ask for the edit link to write in it.'}
         </p>

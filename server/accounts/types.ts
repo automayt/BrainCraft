@@ -5,11 +5,12 @@
  */
 
 /** What a group lets its members do. Admins can do everything. */
-export type Permission = 'boards.create' | 'boards.share' | 'ai.use' | 'people.see' | 'groups.create'
+export type Permission = 'boards.create' | 'boards.share' | 'boards.guest' | 'ai.use' | 'people.see' | 'groups.create'
 
 export const PERMISSIONS: { id: Permission; label: string; hint: string }[] = [
   { id: 'boards.create', label: 'Make boards', hint: 'Start new boards and wikis on the server' },
   { id: 'boards.share', label: 'Share boards', hint: 'Give other people and groups access to boards they manage' },
+  { id: 'boards.guest', label: 'Make guest links', hint: 'Let anyone with a link view a board or wiki they manage, without an account (view only)' },
   { id: 'ai.use', label: 'Use the AI assistant', hint: 'Through this server’s AI' },
   { id: 'people.see', label: 'See everyone', hint: 'Find people and groups by name when sharing (otherwise type an exact email)' },
   { id: 'groups.create', label: 'Make groups', hint: 'Start groups of their own and run them: add people (new accounts too) and let the group do what they may do' },

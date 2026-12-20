@@ -10,8 +10,10 @@ BRAINCRAFT_ACCOUNTS=1 BRAINCRAFT_PUBLIC_URL=https://boards.example.org node dist
 ```
 
 With accounts on, the secret share links stop working: only signed-in people
-with access can open a board. Servers without `BRAINCRAFT_ACCOUNTS` keep
-sharing by link, unchanged.
+with access can open a board. The one way in without an account is a
+**guest link**, which someone allowed to make them turns on for one board or
+wiki, and which only ever shows it (see [Guest links](#guest-links)). Servers
+without `BRAINCRAFT_ACCOUNTS` keep sharing by link, unchanged.
 
 ## The first admin
 
@@ -38,6 +40,7 @@ Either:
 | --- | --- |
 | Make boards | start new boards and wikis on the server (they own them) |
 | Share boards | give other people and groups access to boards they manage |
+| Make guest links | let anyone with a link view a board or wiki they manage, without an account (see [Guest links](#guest-links)) |
 | Use the AI assistant | use the server's AI (see [AI.md](AI.md)) |
 | See everyone | find people and groups by name when sharing (otherwise only an exact email finds someone) |
 | Make groups | start groups of their own and run them (see [Making groups](#making-groups)) |
@@ -46,7 +49,9 @@ Everyone signed in is in the built-in **Everyone** group, which starts with
 *Make boards*, *Share boards*, *See everyone* and *Use the AI assistant*, so
 friends can start planning together without an admin; take some away to suit
 an organisation. *Make groups* is off until an admin ticks it, for Everyone or
-for some groups, because it lets people add new accounts. (Servers set up before November 2026 started with only *Make
+for some groups, because it lets people add new accounts. *Make guest links*
+is off the same way, because it lets people show a board to someone the server
+doesn't know. (Servers set up before November 2026 started with only *Make
 boards* and *Use the AI assistant*; tick the other two in **Admin… → Groups**
 to match.) A person's permissions are their groups' together.
 
@@ -126,6 +131,46 @@ it like any other. One person can make up to 20 groups.
   that browser after signing out, so on a shared computer, clear the site's
   data (or use a private window).
 - Names in live sessions are the accounts' names, so you can trust who's who.
+
+## Guest links
+
+For someone who has no account and shouldn't need one (a client, a reviewer,
+someone's family): a link that opens **one board or wiki to look at**, with no
+sign-in. A guest can pan, zoom, read pages, follow the wiki's own links, search
+it and read its comments. They can't change anything, comment, react, use the
+assistant, or see any other board. They aren't someone the server knows, so
+what they could do isn't something the activity log could put a name to; that
+is why a guest link never lets anyone edit.
+
+- **Who can make one:** whoever manages the board **and** is in a group with
+  *Make guest links* (admins always are). The permission is off for Everyone
+  until an admin ticks it in **Admin… → Groups**.
+- **Where:** **Access** on the board or wiki, under **Guest link**. Choose how
+  long it lasts (a day, 7, 30 or 90 days, or until it's turned off; a week
+  unless you say otherwise) and copy the link. On a wiki there is also a link
+  that opens on the page you're reading.
+- **Stopping it:** **Turn it off** ends it at once, and anyone looking through
+  it loses the board from their screen. **Make a new link** replaces the
+  address (the old one stops working) and keeps the end date. Anyone who
+  manages the board can turn a link off, with or without the permission.
+- **It answers to a person.** A link stops working when whoever turned it on
+  (or last changed it) is removed or turned off, no longer manages the board,
+  or loses *Make guest links*. Another manager who may make links takes it on
+  by changing how long it lasts: the same address, now theirs.
+- **What's recorded:** turning a link on, changing it, replacing it and turning
+  it off, with who did it; and each opening, with the address it came from,
+  once an hour per visitor and board. Access shows how often the link has been
+  opened and when last.
+- **Admins see them all** in **Admin… → Guest links**, with who answers for
+  each, how long it lasts and how often it was opened, and can turn any off.
+- A board put back after being deleted comes back without its guest link.
+- Someone signed in who opens a guest link gets the board as themselves if
+  it's shared with them. If it isn't, they see it the way a guest does, and can
+  ask for access of their own.
+
+Treat a guest link like the board itself: anyone it's forwarded to can read
+everything on that board or wiki, including its comments and files, until it
+ends. For boards nobody outside should see, leave *Make guest links* unticked.
 
 ## The inbox
 
@@ -242,6 +287,9 @@ first, with who did it, when, and from which address:
 - **Board access:** who has a board (people and groups added, removed or
   given another level), boards handed over or deleted, and **an admin opening
   a board that isn't shared with them** (noted once an hour per board).
+- **Guest links:** turned on, changed, replaced or turned off, and each time a
+  board is opened by one, with the address it was opened from (noted once an
+  hour per visitor and board).
 - **Passwords and API tokens:** passwords changed, chosen from a link or set
   by an admin (who set whose, never the password), API tokens made or revoked.
 - **Settings:** the app renamed (see below).
@@ -454,6 +502,10 @@ curl -H "Authorization: Bearer bct_..." https://boards.example.org/api/boards
   lasting 30 days from last use. Turning an account off signs it out
   everywhere.
 - Sign-in attempts are limited per address and per email.
+- A guest link's key is 32 random characters, kept with the board and shown
+  only to its managers. It opens the board's live session to watch and its
+  files to read, and nothing else on the server; the server refuses changes
+  from a guest's connection whatever the app sends.
 - Requests that change anything must carry an `X-BrainCraft: 1` header, which
   other sites can't send, so they can't act for a signed-in person; live
   sessions only accept the server's own pages.

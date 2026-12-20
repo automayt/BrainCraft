@@ -6,10 +6,11 @@ import { useWorkspace } from '../useWorkspace'
 import { appName } from '../../store/brand'
 import { UsagePanel } from './UsagePanel'
 import { VoicesPanel } from '../voices/VoicesDialog'
+import { GuestLinksAdmin } from './GuestLinks'
 import { type VoiceKey, VOICE_TIPS, voiceStep } from './voiceTips'
 import { type BackupStatus, backupNow, backupStatus, sizeLabel } from '../../store/serverBackups'
 
-type Tab = 'people' | 'groups' | 'boards' | 'usage' | 'activity' | 'backups' | 'notice' | 'voices' | 'meetings' | 'signin' | 'branding'
+type Tab = 'people' | 'groups' | 'boards' | 'guests' | 'usage' | 'activity' | 'backups' | 'notice' | 'voices' | 'meetings' | 'signin' | 'branding'
 
 /**
  * Admins: people (add, role, groups, turn off, password links), groups (what their members may
@@ -40,6 +41,7 @@ export function AdminDialog({ onClose }: { onClose: () => void }) {
     ['people', 'People'],
     ['groups', 'Groups'],
     ['boards', 'Boards without an owner'],
+    ['guests', 'Guest links'],
     ['usage', 'Usage'],
     ['activity', 'Activity'],
     ['backups', 'Backups'],
@@ -85,6 +87,8 @@ export function AdminDialog({ onClose }: { onClose: () => void }) {
           <Groups data={data} run={run} api={api} />
         ) : tab === 'boards' ? (
           <Unowned data={data} />
+        ) : tab === 'guests' ? (
+          <GuestLinksAdmin />
         ) : tab === 'usage' ? (
           <UsagePanel />
         ) : tab === 'activity' ? (
@@ -796,7 +800,7 @@ const KINDS: [AuditKind | '', string][] = [
 ]
 
 /** Actions worth a second look: failed sign-ins, admins opening boards nobody shared with them. */
-const NOTABLE = new Set(['signin.failed', 'board.open-as-admin', 'user.remove', 'group.remove', 'board.delete'])
+const NOTABLE = new Set(['signin.failed', 'board.open-as-admin', 'user.remove', 'group.remove', 'board.delete', 'board.guest-link'])
 
 /** The activity log: who changed what, newest first, with a check that nobody edited it by hand. */
 function Activity() {

@@ -234,8 +234,9 @@ export class LiveSession {
         this.pushPeers()
         // Times come as "time left", so clocks needn't agree.
         this.editor.setTimer(m.timer ? { endsAt: Date.now() + m.timer.remainingMs, totalMs: m.timer.totalMs, by: m.timer.by } : null)
+        // A guest watches: emotes and cursor chat stay on their own screen.
         this.editor.sendSignal = (signal) => {
-          if (this.state !== 'live' || this.ws?.readyState !== WebSocket.OPEN) return false
+          if (this.link.guest || this.state !== 'live' || this.ws?.readyState !== WebSocket.OPEN) return false
           this.sendRaw({ t: 'signal', signal })
           return true
         }

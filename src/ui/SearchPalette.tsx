@@ -68,7 +68,8 @@ export function SearchPalette() {
   // up too ("where did we write down the van booking?").
   const [wikis, setWikis] = useState<{ key: string; title: string; icon?: string; board: Board }[]>([])
   useEffect(() => {
-    if (!editor.searchOpen) return
+    // Someone here by a guest link searches what the link opens, nothing else in this browser.
+    if (!editor.searchOpen || ws.guestView) return setWikis([])
     let live = true
     const others = ws.otherBoards.filter((b) => b.kind === 'wiki').slice(0, OTHER_WIKIS)
     void Promise.all(others.map(async (b) => ({ key: b.key, title: b.title, icon: b.icon, board: await ws.readBoard(b.key) }))).then(
@@ -99,8 +100,9 @@ export function SearchPalette() {
   if (editor.board.connectors.length) present.add('connector')
   const shown = FILTERS.flatMap((f, k) => (!f.kinds || k === filter || f.kinds.some((x) => present.has(x)) ? [k] : []))
   const commandOnly = query.trimStart().startsWith('>')
+  const guest = ws.guestView
   const cmds: Row[] =
-    filter === 0 && query.trim()
+    filter === 0 && query.trim() && !guest
       ? matchCommands(commands(editor, ui), query)
           .slice(0, commandOnly ? 40 : 5)
           .map((c) => ({ key: `cmd:${c.id}`, run: c.run, title: c.label, kind: c.group, keys: c.keys }))
@@ -108,7 +110,7 @@ export function SearchPalette() {
   // Your other boards and wikis by name (on the server too), so Ctrl K can switch to one.
   const q = query.trim().toLowerCase()
   const boards: Row[] =
-    commandOnly || filter !== 0 || !q
+    commandOnly || filter !== 0 || !q || guest
       ? []
       : boardEntries(ws.boards, ws.account?.user ? ws.serverBoards : [], ws.server ?? undefined, ws.categories)
           .filter((b) => b.local?.id !== ws.boardId && b.title.toLowerCase().includes(q))

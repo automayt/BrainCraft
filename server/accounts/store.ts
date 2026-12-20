@@ -62,6 +62,8 @@ export interface BoardEntry extends BoardAccess {
   updated: number
   /** A child board: the board it was divided from. */
   parent?: string
+  /** It has a guest link (see boards.ts): anyone with that link can view it. */
+  guest?: true
 }
 
 export interface Token {

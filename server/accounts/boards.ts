@@ -16,13 +16,16 @@
  *   POST   /api/boards/:id/ask {note?}  ask for a board you can't open (the same reply whether it exists or not)
  *   PUT    /api/boards/:id/category {category}   your category for it (null for none)
  *   POST   /api/categories/rename {from, to}     rename one of your categories (to null: empty it)
- *   PUT    /api/boards/:id/access       change who has access, or the owner (manage)
+ *   PUT    /api/boards/:id/access       change who has access, or the owner (manage); {guest} turns its guest link on or off
+ *   GET    /api/boards/:id/files/:file  with a guest link's key as the bearer: the board's files, to read
+ *   GET    /api/boards/:id/guest        with that key: whether the link still works
  *   DELETE /api/boards/:id              delete it (manage); it can be put back for 90 days
  *   GET    /api/boards/:id/versions…    its saved versions, and putting one back (see backupRoutes.ts)
  *   GET    /api/backups/deleted         deleted boards you could put back (ones you managed; admins: all)
  *   POST   /api/backups/deleted/:id/restore   put one back
  */
 
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { OpError, opsFromText } from '../../src/api/ops'
 import type { Role } from '../../src/collab/protocol'
@@ -46,6 +49,22 @@ import { type Grant, LEVELS, type Level, type User } from './types'
 const LEVEL_WORDS: Record<Level, string> = { view: 'can view', edit: 'can edit', manage: 'can manage' }
 /** An admin opening the same board again within this long isn't noted again. */
 const PEEK_QUIET_MS = 60 * 60_000
+
+/** How long a guest link can be made to last, in days (or until it's turned off), and how long when nothing's said. */
+export const GUEST_DAYS = [1, 7, 30, 90]
+const GUEST_DAYS_DEFAULT = 7
+const DAY_MS = 24 * 3600_000
+
+/** A guest link's key: long, random, and never mistaken for an API token. */
+function newGuestKey(): string {
+  for (;;) {
+    const key = randomBytes(24).toString('base64url')
+    if (!key.startsWith('bct_')) return key
+  }
+}
+
+const bearerOf = (req: IncomingMessage) => (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7).trim() : null)
+const wikiOrBoard = (d: RoomData) => (d.board.kind === 'wiki' ? 'wiki' : 'board')
 
 /** What the server gives this: its rooms, however it keeps them. */
 export interface RoomHost {
@@ -221,15 +240,173 @@ export class AccountBoards {
     return this.ownOrigin(req) ? this.accounts.userOf(req) : null
   }
 
-  /** The role a live connection gets, and who it is; null to refuse (wrong origin, no access). */
-  socket(req: IncomingMessage, room: Room): { role: Role; user: User; level: Level } | null {
+  /**
+   * The role a live connection gets, and who it is; null to refuse (wrong origin, no access). One
+   * that comes with a key is a guest link's: it views, whoever it is, for as long as the link works.
+   */
+  socket(req: IncomingMessage, room: Room): { role: Role; user?: User; level?: Level; guest?: true } | null {
     if (!this.ownOrigin(req)) return null
     const user = this.accounts.userOf(req)
+    let key: string | null = null
+    try {
+      key = new URL(req.url ?? '/', 'http://localhost').searchParams.get('key')
+    } catch {
+      return null
+    }
+    if (key) {
+      if (!this.guestKey(room.data, key)) return null
+      this.guestOpened(req, room, user)
+      return { role: 'view', guest: true, ...(user ? { user } : {}) }
+    }
     const level = this.level(user, room.data)
     const role = roleOf(level)
     if (!user || !role || !level) return null
     this.peek(req, user, room.data, 'joined the live session of')
     return { role, user, level }
+  }
+
+  // ----- guest links ----------------------------------------------------------------------
+  //
+  // A board's managers (with "Make guest links") can turn on a link that lets anyone view it without
+  // an account. It only ever views; it stops when it's turned off, when it runs out, and when the
+  // person answerable for it could no longer make one (so a link never outlives their rights).
+
+  /** Why a board's guest link doesn't work, or null when it does (or there isn't one). */
+  guestStopped(data: RoomData): string | null {
+    const g = data.guest
+    if (!g) return null
+    if (g.expires && g.expires <= this.accounts.now()) return 'It has run out'
+    const by = this.store.user(g.by)
+    if (!by || by.disabled) return `${by?.name ?? 'Whoever turned it on'} is no longer on this server`
+    if (this.level(by, data) !== 'manage') return `${by.name} no longer manages this ${wikiOrBoard(data)}`
+    if (!this.accounts.can(by, 'boards.guest')) return `${by.name} can no longer make guest links`
+    return null
+  }
+
+  /** Whether `key` is this board's guest link, and the link works. */
+  guestKey(data: RoomData, key: string | null | undefined): boolean {
+    const g = data.guest
+    if (!g || !key || this.guestStopped(data)) return false
+    const a = Buffer.from(key)
+    const b = Buffer.from(g.key)
+    return a.length === b.length && timingSafeEqual(a, b)
+  }
+
+  /** Counts an opening by guest link, and notes it in the activity log (once an hour per visitor and board). */
+  private guestOpened(req: IncomingMessage, room: Room, user: User | null) {
+    const g = room.data.guest
+    if (!g) return
+    const now = this.accounts.now()
+    g.opens = (g.opens ?? 0) + 1
+    g.last = now
+    room.onChange?.(false)
+    const key = `guest ${room.data.id} ${user?.id ?? this.accounts.visitor(req)}`
+    if (now - (this.peeks.get(key) ?? 0) < PEEK_QUIET_MS) return
+    if (this.peeks.size > 10_000) this.peeks.clear()
+    this.peeks.set(key, now)
+    const title = room.data.board.title
+    this.accounts.log(req, user, {
+      action: 'board.guest-open',
+      target: boardTarget(room.data),
+      text: user ? `${user.name} opened “${title}” by its guest link` : `Someone without an account opened “${title}” by its guest link`,
+    })
+  }
+
+  /** Everyone here by guest link is taken off the board (the link is off, or there's a new one). */
+  private dropGuests(room: Room) {
+    for (const m of [...room.members.values()]) if (m.guest) m.close?.(CLOSE_REMOVED, 'Guest link off')
+  }
+
+  /**
+   * Turns a board's guest link on or off, makes a new one, or changes how long it lasts
+   * (`{on, days?, renew?}`), noting it in the activity log. Returns what went wrong, if anything.
+   */
+  private setGuest(req: IncomingMessage, me: User, room: Room, raw: unknown): { status: number; error: string } | null {
+    const v = raw as { on?: unknown; days?: unknown; renew?: unknown } | null
+    const days = v?.days === undefined || v.days === null ? v?.days : GUEST_DAYS.includes(v.days as number) ? (v.days as number) : NaN
+    if (!v || typeof v !== 'object' || typeof v.on !== 'boolean' || Number.isNaN(days))
+      return { status: 400, error: `Send {"guest": {"on": true or false, "days": ${GUEST_DAYS.join(', ')} or null}}` }
+    const had = room.data.guest
+    const title = room.data.board.title
+    const what = wikiOrBoard(room.data)
+    const target = boardTarget(room.data)
+    if (!v.on) {
+      if (!had) return null
+      // Whoever is watching by it is let go when the change is rechecked (see recheck).
+      delete room.data.guest
+      this.accounts.log(req, me, { action: 'board.guest-link', target, changes: { 'guest link': ['on', 'off'] }, text: `${me.name} turned off the guest link to “${title}”` })
+      return null
+    }
+    if (!this.accounts.can(me, 'boards.guest')) return { status: 403, error: 'You can’t make guest links on this server. Ask an admin.' }
+    const now = this.accounts.now()
+    const fresh = !had || v.renew === true
+    // With nothing said about how long: a week for a first link; a new one in place of the old ends
+    // when the old one would have (a week on, if that has passed).
+    const carried = !had || (fresh && had.expires !== undefined && had.expires <= now) ? now + GUEST_DAYS_DEFAULT * DAY_MS : had.expires
+    const expires = days === undefined ? carried : days === null ? undefined : now + days * DAY_MS
+    if (!fresh && days === undefined && had.by === me.id) return null
+    const until = expires ? `until ${new Date(expires).toISOString().slice(0, 16).replace('T', ' ')} UTC` : 'until it’s turned off'
+    const { expires: _was, ...kept } = had ?? { key: '', by: me.id, made: now }
+    room.data.guest = { ...(fresh ? { key: newGuestKey(), made: now } : kept), by: me.id, ...(expires ? { expires } : {}) }
+    // A new link: whoever came by the old one is let go.
+    if (fresh && had) this.dropGuests(room)
+    this.accounts.log(req, me, {
+      action: 'board.guest-link',
+      target,
+      changes: { 'guest link': [had ? 'on' : 'off', `on, ${until}`] },
+      text: !had
+        ? `${me.name} made a guest link to “${title}”: anyone with it can view the ${what} without an account, ${until}`
+        : fresh
+          ? `${me.name} made a new guest link to “${title}” (the old one stopped working); it works ${until}`
+          : `${me.name} changed the guest link to “${title}”: it works ${until}`,
+    })
+    return null
+  }
+
+  /** A board's guest link, as its Access dialog shows it: the link itself only to those who manage it. */
+  private describeGuest(data: RoomData, level: Level | null) {
+    const g = data.guest
+    if (!g) return null
+    const stopped = this.guestStopped(data)
+    const seen = { made: g.made, ...(g.expires ? { expires: g.expires } : {}), ...(stopped ? { stopped } : {}) }
+    if (level !== 'manage') return seen
+    return { ...seen, key: g.key, by: this.store.user(g.by)?.name ?? 'Someone no longer here', opens: g.opens ?? 0, ...(g.last ? { last: g.last } : {}) }
+  }
+
+  /** Every guest link on the server, newest first, for admins: which boards anyone with a link can see. */
+  guestLinks() {
+    return Object.entries(this.store.boards)
+      .flatMap(([id, e]) => {
+        if (!e.guest) return []
+        const d = this.host.loaded?.(id)?.data ?? this.host.peek(id)
+        const g = d?.guest
+        if (!d || !g) return []
+        const owner = d.owner ? this.store.user(d.owner) : undefined
+        const stopped = this.guestStopped(d)
+        return [
+          {
+            id,
+            title: d.board.title,
+            ...(d.board.kind === 'wiki' ? { kind: 'wiki' as const } : {}),
+            owner: owner?.name ?? null,
+            by: this.store.user(g.by)?.name ?? 'Someone no longer here',
+            made: g.made,
+            ...(g.expires ? { expires: g.expires } : {}),
+            opens: g.opens ?? 0,
+            ...(g.last ? { last: g.last } : {}),
+            ...(stopped ? { stopped } : {}),
+          },
+        ]
+      })
+      .sort((a, z) => z.made - a.made)
+  }
+
+  /** Guests whose link has run out are let go: the server calls this now and then. */
+  recheckGuests() {
+    for (const id of this.host.ids()) {
+      const room = this.host.loaded?.(id)
+      if (room && [...room.members.values()].some((m) => m.guest)) this.recheck(room)
+    }
   }
 
   /**
@@ -239,6 +416,11 @@ export class AccountBoards {
    */
   recheck(room: Room) {
     for (const m of [...room.members.values()]) {
+      // Here by guest link: for as long as it works.
+      if (m.guest) {
+        if (this.guestStopped(room.data) || !room.data.guest) m.close?.(CLOSE_REMOVED, 'Guest link off')
+        continue
+      }
       if (!m.user || !m.close) continue
       const user = this.store.user(m.user.id) ?? null
       const level = this.level(user, room.data)
@@ -261,9 +443,21 @@ export class AccountBoards {
     const parts = url.pathname.split('/').filter(Boolean)
     if (!['boards', 'mentions', 'inbox', 'categories', 'time', 'backups'].includes(parts[1])) return false
     if (!this.accounts.fromApp(req)) return json(res, 403, { error: 'Missing the X-BrainCraft header' }), true
+    const m = req.method ?? 'GET'
+    // A guest link reads the board's files and nothing else here: the board itself comes over the live connection.
+    const guestKey = parts[1] === 'boards' && m === 'GET' ? bearerOf(req) : null
+    if (guestKey && !guestKey.startsWith('bct_') && (parts[3] === 'files' || parts[3] === 'guest')) {
+      const room = this.host.get(parts[2])
+      const works = !!room && this.guestKey(room.data, guestKey)
+      // Whether the link still works: the same answer for a wrong key as for no such board.
+      if (parts[3] === 'guest' && parts.length === 4) return json(res, works ? 200 : 404, works ? { ok: true } : { error: 'That guest link doesn’t work' }), true
+      if (works && parts.length > 4 && this.host.files) {
+        if (await this.host.files(room, req, res, parts.slice(4), false)) return true
+        return json(res, 404, { error: 'No such file' }), true
+      }
+    }
     const me = this.accounts.userOf(req)
     if (!me) return json(res, 401, { error: 'Sign in first' }), true
-    const m = req.method ?? 'GET'
 
     if (parts[1] === 'backups') return this.deletedRoute(req, res, me, m, parts.slice(2)), true
 
@@ -318,7 +512,7 @@ export class AccountBoards {
         if (!level) return []
         const owner = e.owner ? this.store.user(e.owner) : undefined
         const category = mine[id]
-        return [{ id, title: e.title, ...(e.kind ? { kind: e.kind } : {}), ...(e.parent ? { parent: e.parent } : {}), ...(category ? { category } : {}), updated: e.updated, level, owner: owner ? { id: owner.id, name: owner.name } : null }]
+        return [{ id, title: e.title, ...(e.kind ? { kind: e.kind } : {}), ...(e.parent ? { parent: e.parent } : {}), ...(category ? { category } : {}), ...(e.guest ? { guest: true } : {}), updated: e.updated, level, owner: owner ? { id: owner.id, name: owner.name } : null }]
       })
       return json(res, 200, { boards: boards.sort((a, b) => b.updated - a.updated) }), true
     }
@@ -430,14 +624,18 @@ export class AccountBoards {
     }
 
     if (parts[3] === 'access') {
-      if (m === 'GET') return json(res, 200, this.describe(room, level)), true
+      if (m === 'GET') return json(res, 200, this.describe(room, level, me)), true
       if (m === 'PUT') {
         if (level !== 'manage') return json(res, 403, { error: 'Only people who manage this board can change who has it' }), true
-        let b: { owner?: unknown; access?: unknown }
+        let b: { owner?: unknown; access?: unknown; guest?: unknown }
         try {
           b = JSON.parse((await body()) || '{}') as typeof b
         } catch {
           return json(res, 400, { error: 'Send {"access": [...]} ' }), true
+        }
+        if (b.guest !== undefined) {
+          const wrong = this.setGuest(req, me, room, b.guest)
+          if (wrong) return json(res, wrong.status, { error: wrong.error }), true
         }
         if (b.access !== undefined) {
           const grants = cleanGrants(b.access, this.store)
@@ -463,7 +661,7 @@ export class AccountBoards {
         room.onChange?.(false)
         this.index(room)
         this.recheck(room)
-        return json(res, 200, this.describe(room, this.level(me, room.data))), true
+        return json(res, 200, this.describe(room, this.level(me, room.data), me)), true
       }
     }
 
@@ -504,6 +702,11 @@ export class AccountBoards {
     const back = backups.undelete(rest[1])
     if (!back || !this.host.revive) return json(res, 422, { error: 'That board’s backup can’t be read' })
     const room = this.host.revive(back.data)
+    // Put back without its guest link: whoever wants one again turns it on.
+    if (room.data.guest) {
+      delete room.data.guest
+      room.onChange?.(false)
+    }
     this.index(room)
     this.accounts.log(req, me, { action: 'board.undelete', target: boardTarget(room.data), text: `${me.name} put back “${room.data.board.title}”, which had been deleted` })
     return json(res, 200, { id: room.data.id, title: room.data.board.title, ...(room.data.board.kind === 'wiki' ? { kind: 'wiki' } : {}), level: this.level(me, room.data) })
@@ -695,11 +898,15 @@ export class AccountBoards {
   }
 
   /** Who has a board, with names, for the Access dialog. */
-  private describe(room: Room, level: Level | null) {
+  private describe(room: Room, level: Level | null, me: User) {
     const s = this.store
     const owner = room.data.owner ? s.user(room.data.owner) : undefined
     return {
       level,
+      guest: this.describeGuest(room.data, level),
+      // Whether `me` may turn a guest link on here (turning one off only takes managing the board).
+      canGuest: level === 'manage' && this.accounts.can(me, 'boards.guest'),
+      guestDays: GUEST_DAYS,
       owner: owner ? { id: owner.id, name: owner.name, email: owner.email } : null,
       access: (room.data.access ?? []).flatMap((g) => {
         if (g.who === 'user') {
@@ -749,4 +956,5 @@ const entryOf = (d: RoomData): BoardEntry => ({
   updated: d.updated,
   ...(d.owner ? { owner: d.owner } : {}),
   ...(d.access?.length ? { access: d.access } : {}),
+  ...(d.guest ? { guest: true as const } : {}),
 })

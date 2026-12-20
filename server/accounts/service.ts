@@ -174,6 +174,9 @@ export class Accounts {
     return this.store.settings.appName ?? this.o.appName ?? DEFAULT_APP_NAME
   }
 
+  /** Where a request comes from, as the activity log notes it. */
+  visitor = (req: IncomingMessage) => this.o.visitor(req)
+
   log(req: IncomingMessage | null, by: User | null, entry: Omit<AuditInput, 'by' | 'ip'>) {
     this.audit.record({ ...entry, by: by ? this.actor(by) : null, ...(req ? { ip: this.o.visitor(req) } : {}) })
   }

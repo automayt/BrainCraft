@@ -17,7 +17,7 @@ import { boardAfter, childBoard, type Group } from '../model/divide'
 import { type KV, openKV } from './kv'
 import { LiveSession } from '../collab/live'
 import { type Patch, diff } from '../collab/patch'
-import { colorFor, type LiveLink, liveFromHash, liveHash } from '../collab/protocol'
+import { colorFor, guestFromHash, guestHash, type LiveLink, liveFromHash, liveHash } from '../collab/protocol'
 import { catchUp } from '../model/catchup'
 import { type BoardRef, type LinkTarget, namesOnBoard, objectLabel, type Person } from '../model/notes'
 import { MAX_FILE_BYTES, formatSize, getFile, kindOf } from '../model/files'
@@ -149,6 +149,8 @@ export class Workspace {
   private inboxTimer: ReturnType<typeof setTimeout> | undefined
   /** A board a link led to that this person can't open: they're offered to ask for it. */
   noAccess: string | null = null
+  /** A guest link was followed and it doesn't work (any more), for someone not signed in. */
+  guestGone = false
   /** Your boards is showing: the address says so, and stays that way until it closes. */
   atHome = false
   /** Opened without an address to go to: start on Your boards, not the last board. */
@@ -324,6 +326,38 @@ export class Workspace {
   }
 
   private async openHashNow(hash: string): Promise<boolean> {
+    const guest = guestFromHash(hash)
+    const guestServer = guest?.server ?? this.server
+    if (guest && guestServer) {
+      const place = placeFromParams(new URLSearchParams(hash.replace(/^#/, '')))
+      const at = this.liveInfo
+      // Back and Forward between a wiki's pages: the same link, another place in it.
+      const here = !!at?.guest && at.id === guest.id && at.key === guest.key && !!this.live && this.live.state !== 'denied'
+      // Signed in, and it's shared with you anyway: opened as yourself, with what you may do
+      // (also when signing in from the guest's view of it).
+      if (this.account?.user && guestServer === this.server) {
+        if (!here && !this.serverBoards.some((b) => b.id === guest.id)) await this.loadServerBoards()
+        const remote = this.serverBoards.find((b) => b.id === guest.id)
+        if (remote) {
+          await this.openServerBoard(remote)
+          // The copy kept for the guest's view has had its day.
+          const old = await this.library.findGuest(guestServer, guest.id)
+          if (old && old.id !== this.boardId) {
+            await this.library.remove(old.id)
+            await this.refresh()
+          }
+          await this.live?.whenSynced()
+          await this.openLink(place)
+          if (typeof history !== 'undefined') history.replaceState(null, '', location.pathname + location.search)
+          return true
+        }
+      }
+      // Refused, and nobody signed in: there's only that to say, not their last board.
+      if (!here && !(await this.joinGuest(guest, guestServer))) return this.guestGone
+      if (place.page !== undefined || place.item !== undefined) await this.openLink(place)
+      return true
+    }
+    if (guest) this.editor.setStatus('That guest link needs its server, which isn’t reachable from here')
     const live = liveFromHash(hash)
     if (live) {
       const server = live.server ?? this.server
@@ -379,6 +413,8 @@ export class Workspace {
   webLink(place: Place = {}): string | null {
     const key = this.linkKey
     if (!key || typeof location === 'undefined') return null
+    // Here by a guest link: that's the link there is to copy, to the same place.
+    if (this.liveInfo?.guest) return this.guestUrl(this.liveInfo.key, place)
     const url = new URL(location.href)
     url.hash = openHash(key, place)
     return url.toString()
@@ -476,6 +512,14 @@ export class Workspace {
     return this.serverBoards.find((b) => b.id === live.id)?.level === 'manage'
   }
 
+  /**
+   * Here by a guest link without being signed in, on a server with accounts: the board (or the
+   * word that the link no longer works) and nothing else of the app.
+   */
+  get guestView(): boolean {
+    return !!this.account && !this.account.user && (!!this.liveInfo?.guest || this.guestGone)
+  }
+
   get viewOnly() {
     return this.readOnly || this.liveInfo?.role === 'view'
   }
@@ -493,8 +537,10 @@ export class Workspace {
   private async openLast() {
     const storage = safeStorage()
     const last = storage?.getItem(CURRENT_KEY)
-    if (last && (await this.library.meta(last))) return this.switchTo(last)
-    const boards = await this.library.list()
+    // A board opened by guest link doesn't come back by itself: only its link opens it.
+    const lastMeta = last ? await this.library.meta(last) : undefined
+    if (last && lastMeta && !lastMeta.live?.guest) return this.switchTo(last)
+    const boards = (await this.library.list()).filter((b) => !b.live?.guest)
     if (boards.length) return this.switchTo(boards[0].id)
     // First visit, or a browser that used the single-board version: bring that board over.
     let first = welcomeBoard(appName())
@@ -606,11 +652,13 @@ export class Workspace {
     await this.flush()
     // What you just did on the board you're leaving isn't news when you come back.
     this.markSeen(true)
-    const board = await this.library.load(id)
-    if (!board) {
+    const stored = await this.library.load(id)
+    if (!stored) {
       this.editor.setStatus('That board could not be opened')
       return
     }
+    // By guest link: only what the server sends now is shown, never the copy from last time.
+    const board = (await this.library.meta(id))?.live?.guest ? emptyBoard('') : stored
     const file = await this.handle(id)
     // From here to the load nothing waits: a change in between would be saved to the new board
     // with the old board's content.
@@ -1115,6 +1163,11 @@ export class Workspace {
 
   /** Follows a link: opens its board when it's another one, then shows its object. */
   async openLink(to: LinkTarget): Promise<void> {
+    // A guest link opens one board or wiki: links out of it lead nowhere for a guest.
+    if (to.board && !this.selfKeys.includes(to.board) && this.guestView) {
+      this.editor.setStatus('That’s on another board, which this guest link doesn’t open')
+      return
+    }
     if (to.board && !this.selfKeys.includes(to.board) && !this.findBoard(to.board) && this.account?.user) {
       // A board on the server that's shared with you, not yet in this browser.
       if (!this.serverBoards.some((b) => b.id === to.board)) await this.loadServerBoards()
@@ -1213,13 +1266,18 @@ export class Workspace {
   private connectLive(info: LiveInfo) {
     // Reassigned below as the server tells us our role.
     // eslint-disable-next-line no-param-reassign
-    const session = new LiveSession(this.editor, info.server, { id: info.id, key: info.key }, this.me)
+    const session = new LiveSession(this.editor, info.server, { id: info.id, key: info.key, ...(info.guest ? { guest: true as const } : {}) }, this.me)
     session.onChange = () => {
       // The server decides the role; remember it so the right links are offered.
       const id = this.boardId
       if (id && session.state === 'live' && info.role !== session.role) {
         info = { ...info, role: session.role }
         void this.library.setLive(id, info).then(() => this.refresh())
+      }
+      // A guest link that's refused, or goes quiet: gone if the server says so.
+      if (info.guest && this.live === session) {
+        if (session.state === 'denied') void this.guestEnded(info)
+        else if (session.state === 'offline') void this.checkGuest(info)
       }
       this.emit()
     }
@@ -1467,10 +1525,13 @@ export class Workspace {
 
   async signOut() {
     if (this.server) await call(this.server, 'api/auth/logout', 'POST').catch(() => {})
+    const at = this.liveInfo
     this.closeLive()
     this.account = this.account ? { ...this.account, user: null, permissions: [] } : null
     this.editor.userId = ''
     this.serverBoards = []
+    // A board that was open by guest link stays open by it.
+    if (at?.guest) this.connectLive(at)
     this.emit()
   }
 
@@ -1683,6 +1744,73 @@ export class Workspace {
     await this.refresh()
   }
 
+  // ----- guest links ------------------------------------------------------------------
+  //
+  // On a server with accounts, a board's managers can hand out a link that opens it to view for
+  // anyone, signed in or not. The board comes over the live connection each time; the copy this
+  // browser keeps while it's open is emptied before the next visit and removed when the link stops.
+
+  private guestWaiters: (() => void)[] = []
+  private guestChecked = 0
+
+  /** Opens a guest link; false when it doesn't work. */
+  async joinGuest(link: LiveLink, server: string): Promise<boolean> {
+    this.guestGone = false
+    const known = await this.library.findGuest(server, link.id)
+    const id = known?.id ?? (await this.library.create(emptyBoard('')))
+    // Never what was here last time: only what the server sends now.
+    if (known) await this.library.save(id, emptyBoard(''))
+    await this.library.setLive(id, { server, id: link.id, key: link.key, role: 'view', guest: true })
+    await this.switchTo(id)
+    const session = this.live
+    if (!session) return false
+    // Until the board is here, or the link is refused.
+    await Promise.race([session.whenSynced(), new Promise<void>((done) => this.guestWaiters.push(done))])
+    return this.live === session && session.state !== 'denied'
+  }
+
+  /** A guest link stopped working: nothing of the board stays on screen or in this browser. */
+  private async guestEnded(info: LiveInfo) {
+    const id = this.boardId
+    if (!id || this.liveInfo?.id !== info.id || !this.liveInfo.guest) return
+    this.view(emptyBoard(''))
+    this.editor.setStatus('')
+    await this.library.remove(id)
+    await this.refresh()
+    // Signed in: they can ask for the board. Otherwise there's only the news.
+    if (this.account?.user) this.noAccess = info.id
+    else this.guestGone = true
+    for (const done of this.guestWaiters.splice(0)) done()
+    this.emit()
+  }
+
+  /** While a guest session can't reconnect: asks whether the link still works (a turned-off link looks like being offline). */
+  private async checkGuest(info: LiveInfo) {
+    const now = Date.now()
+    if (now - this.guestChecked < 5000) return
+    this.guestChecked = now
+    try {
+      const res = await fetch(new URL(`api/boards/${encodeURIComponent(info.id)}/guest`, info.server.endsWith('/') ? info.server : `${info.server}/`), {
+        credentials: 'omit',
+        headers: { 'x-braincraft': '1', authorization: `Bearer ${info.key}` },
+      })
+      if (res.status === 404) await this.guestEnded(info)
+    } catch {
+      // Really offline: the session keeps trying.
+    }
+  }
+
+  /** The guest link for the open board (and maybe a page of it), from its key, as the Access dialog hands it out. */
+  guestUrl(key: string, place: Place = {}): string | null {
+    const live = this.liveInfo
+    if (!live || typeof location === 'undefined') return null
+    const url = new URL(location.href)
+    const elsewhere = !live.server.startsWith(location.origin)
+    const rest = placeParams(place)
+    url.hash = `${guestHash({ id: live.id, key, ...(elsewhere ? { server: live.server } : {}) })}${rest ? `&${rest}` : ''}`
+    return url.toString()
+  }
+
   /** Opens a live link: the board joins your library (or reopens if you've been here before). */
   async joinLive(link: LiveLink, server: string) {
     const known = await this.library.findLive(server, link.id)
@@ -1753,6 +1881,18 @@ export class Workspace {
     if (!key || sharedFromHash(location.hash) || liveFromHash(location.hash)) return
     if (this.openingAddress) return
     const page = this.editor.board.kind === 'wiki' ? (this.editor.page ?? undefined) : undefined
+    // A guest's address is their link (it's how they get back in), with the wiki page they're on.
+    const guest = this.liveInfo?.guest ? this.liveInfo : null
+    if (guest) {
+      const want = new URL(this.guestUrl(guest.key, page !== undefined ? { page } : {}) ?? location.href).hash
+      if (location.hash === want) return
+      const was = guestFromHash(location.hash)
+      const wasPage = placeFromParams(new URLSearchParams(location.hash.replace(/^#/, ''))).page
+      const there = location.pathname + location.search + want
+      if (!was || was.id !== guest.id || wasPage === page || wasPage === undefined || replace) history.replaceState(null, '', there)
+      else history.pushState(null, '', there)
+      return
+    }
     const want = `#${openHash(key, page !== undefined ? { page } : {})}`
     if (location.hash === want) return
     const was = openFromHash(location.hash)

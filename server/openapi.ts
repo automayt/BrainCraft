@@ -238,6 +238,15 @@ export function openApiSpec(o: SpecOptions) {
       security: boardAuth,
       responses: { '200': ok('The owner and the access list', { $ref: '#/components/schemas/Access' }), ...denied },
     })
+    add('/api/boards/{id}/guest', 'get', {
+      tags: ['Boards'],
+      summary: 'Whether a guest link still works',
+      description: 'For someone without an account: send the guest link’s key as the bearer token. The same key reads the board’s files and joins its live session to watch; nothing else answers to it.',
+      operationId: 'guestLink',
+      parameters: [boardId],
+      security: [{ guestKey: [] }],
+      responses: { '200': ok('It works', { type: 'object', properties: { ok: { const: true } } }), '404': error('No such guest link: turned off, run out, or wrong') },
+    })
     add('/api/boards/{id}/people', 'get', {
       tags: ['Boards'],
       summary: 'Who can open the board, to @mention',
@@ -249,14 +258,29 @@ export function openApiSpec(o: SpecOptions) {
     })
     add('/api/boards/{id}/access', 'put', {
       tags: ['Boards'],
-      summary: 'Change who has the board, or hand it over',
-      description: 'Needs “Can manage”. Giving anyone more access needs “Share boards”; handing it over needs the owner or an admin.',
+      summary: 'Change who has the board, hand it over, or turn its guest link on or off',
+      description:
+        'Needs “Can manage”. Giving anyone more access needs “Share boards”; handing it over needs the owner or an admin. `guest` turns on a link that lets anyone view the board without an account (needs “Make guest links”), changes how long it lasts, makes a new one (`renew`), or turns it off (any manager).',
       operationId: 'setAccess',
       parameters: [boardId],
       security: boardAuth,
       requestBody: {
         required: true,
-        ...json({ type: 'object', properties: { access: { type: 'array', items: { $ref: '#/components/schemas/Grant' } }, owner: { type: 'string', description: 'A user id' } } }, { access: [{ who: 'group', id: 'g1', level: 'edit' }] }),
+        ...json(
+          {
+            type: 'object',
+            properties: {
+              access: { type: 'array', items: { $ref: '#/components/schemas/Grant' } },
+              owner: { type: 'string', description: 'A user id' },
+              guest: {
+                type: 'object',
+                properties: { on: { type: 'boolean' }, days: { type: ['integer', 'null'], enum: [1, 7, 30, 90, null], description: 'How long from now; null for until it’s turned off' }, renew: { type: 'boolean', description: 'A new link: the old one stops working' } },
+                required: ['on'],
+              },
+            },
+          },
+          { access: [{ who: 'group', id: 'g1', level: 'edit' }] },
+        ),
       },
       responses: { '200': ok('Who has it now', { $ref: '#/components/schemas/Access' }), '400': error('A grant names no one, or a level that doesn’t exist'), '403': error('Not allowed'), ...denied },
     })
@@ -452,6 +476,7 @@ export function openApiSpec(o: SpecOptions) {
     add('/api/admin/groups', 'post', admin('Make a group', 'addGroup', { requestBody: { required: true, ...json({ $ref: '#/components/schemas/GroupInput' }) } }))
     add('/api/admin/groups/{groupId}', 'patch', admin('Change a group: name, permissions, members, provider groups', 'updateGroup', { parameters: [path('groupId', 'Its id')], requestBody: { required: true, ...json({ $ref: '#/components/schemas/GroupInput' }) } }))
     add('/api/admin/groups/{groupId}', 'delete', admin('Remove a group', 'removeGroup', { parameters: [path('groupId', 'Its id')] }))
+    add('/api/admin/guest-links', 'get', admin('Every board and wiki with a guest link: who answers for it, when it ends and how often it was opened', 'guestLinks'))
     add('/api/admin/audit', 'get', admin('The activity log, newest first', 'audit', {
       parameters: [
         query('before', 'Entries before this number (for older ones)', { type: 'integer' }),
@@ -556,6 +581,7 @@ export function openApiSpec(o: SpecOptions) {
         ? {
             session: { type: 'apiKey', in: 'cookie', name: 'braincraft_session', description: 'Set by signing in; browser requests that change anything also send X-BrainCraft: 1' },
             apiToken: { type: 'http', scheme: 'bearer', description: 'An API token (bct_…) made in the app' },
+            guestKey: { type: 'http', scheme: 'bearer', description: 'A guest link’s key: reads one board’s files, and nothing else' },
           }
         : {
             boardKey: { type: 'http', scheme: 'bearer', description: 'The board’s edit or view key' },
@@ -571,7 +597,20 @@ export function openApiSpec(o: SpecOptions) {
         Board: { type: 'object', description: 'A board as stored: the .braincraft file format', properties: { version: { type: 'integer' }, title: { type: 'string' }, kind: { enum: ['wiki'] }, items: { type: 'array' }, connectors: { type: 'array' } } },
         BoardEntry: { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' }, kind: { enum: ['wiki'] }, updated: { type: 'integer' }, level: { enum: ['view', 'edit', 'manage'] }, owner: { type: ['object', 'null'] } } },
         Grant: { type: 'object', properties: { who: { enum: ['user', 'group'] }, id: { type: 'string' }, level: { enum: ['view', 'edit', 'manage'] } }, required: ['who', 'id', 'level'] },
-        Access: { type: 'object', properties: { level: { enum: ['view', 'edit', 'manage'] }, owner: { type: ['object', 'null'] }, access: { type: 'array', items: { $ref: '#/components/schemas/Grant' } } } },
+        Access: {
+          type: 'object',
+          properties: {
+            level: { enum: ['view', 'edit', 'manage'] },
+            owner: { type: ['object', 'null'] },
+            access: { type: 'array', items: { $ref: '#/components/schemas/Grant' } },
+            guest: {
+              type: ['object', 'null'],
+              description: 'The guest link, when there is one. Its key, who turned it on and how often it was opened are for managers only.',
+              properties: { made: { type: 'integer' }, expires: { type: 'integer' }, key: { type: 'string' }, by: { type: 'string' }, opens: { type: 'integer' }, last: { type: 'integer' }, stopped: { type: 'string', description: 'Why it no longer works' } },
+            },
+            canGuest: { type: 'boolean', description: 'Whether you may turn a guest link on or change it' },
+          },
+        },
         GroupInput: {
           type: 'object',
           properties: { name: { type: 'string' }, description: { type: 'string' }, permissions: { type: 'array', items: { enum: ['boards.create', 'boards.share', 'ai.use', 'people.see'] } }, members: { type: 'array', items: { type: 'string' } }, ssoGroups: { type: 'array', items: { type: 'string' } } },

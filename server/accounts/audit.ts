@@ -36,6 +36,8 @@ export const AUDIT_ACTIONS = {
   'board.request': 'boards',
   'board.restore': 'boards',
   'board.undelete': 'boards',
+  'board.guest-link': 'boards',
+  'board.guest-open': 'boards',
   'backup.download': 'settings',
   'token.create': 'security',
   'token.revoke': 'security',

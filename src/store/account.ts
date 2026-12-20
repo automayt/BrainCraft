@@ -5,7 +5,7 @@
  * `X-BrainCraft: 1`, which the server asks for so other sites can't act for you.
  */
 
-export type Permission = 'boards.create' | 'boards.share' | 'ai.use' | 'people.see' | 'groups.create'
+export type Permission = 'boards.create' | 'boards.share' | 'boards.guest' | 'ai.use' | 'people.see' | 'groups.create'
 export type Level = 'view' | 'edit' | 'manage'
 
 export interface AccountUser {
@@ -48,6 +48,8 @@ export interface ServerBoard {
   parent?: string
   /** Your category for it ("Webex meetings"): yours alone. */
   category?: string
+  /** It has a guest link: anyone with that link can view it. */
+  guest?: boolean
 }
 
 /** A mention of you (a comment, a description or a wiki page), or a comment after yours. */
@@ -89,10 +91,38 @@ export interface Grant {
   email?: string
 }
 
+/** A board's guest link: anyone with it can view the board without an account. */
+export interface GuestLinkInfo {
+  made: number
+  expires?: number
+  /** Why it isn't working, when it isn't. */
+  stopped?: string
+  /** The rest only for those who manage the board: the link's key, who answers for it, and its use. */
+  key?: string
+  by?: string
+  opens?: number
+  last?: number
+}
+
+/** A guest link as admins see it, across the server. */
+export interface GuestLinkRow extends GuestLinkInfo {
+  id: string
+  title: string
+  kind?: 'wiki'
+  owner: string | null
+  by: string
+  opens: number
+}
+
 export interface BoardAccessInfo {
   level: Level | null
   owner: { id: string; name: string; email: string } | null
   access: Grant[]
+  guest?: GuestLinkInfo | null
+  /** Whether you may turn a guest link on for this board. */
+  canGuest?: boolean
+  /** How long one can be made to last, in days. */
+  guestDays?: number[]
 }
 
 export interface Group {

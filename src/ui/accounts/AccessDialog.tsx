@@ -4,6 +4,7 @@ import { type BoardAccessInfo, call, can, type Grant, LEVEL_LABEL, type Level } 
 import { Dialog } from '../Boards'
 import { useWorkspace } from '../useWorkspace'
 import { Copy } from '../Live'
+import { GuestLinkSection } from './GuestLinks'
 
 /** What a change of access says once it's saved: "Sam can now edit". */
 const LEVEL_DONE: Record<Level, string> = { view: 'can now view', edit: 'can now edit', manage: 'can now manage it' }
@@ -212,6 +213,7 @@ export function AccessDialog({ onClose }: { onClose: () => void }) {
             </div>
           )}
           {manage && !share && <p className="muted">You can change what people already here can do, but not add anyone: that needs “Share boards”. Ask an admin.</p>}
+          <GuestLinkSection info={info} path={path} onInfo={setInfo} onError={setMsg} />
           <div className="account-actions">
             {manage && (me?.role === 'admin' || info.owner?.id === me?.id) && (
               <button

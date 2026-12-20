@@ -23,6 +23,7 @@ import { FILE_EXT, Workspace } from '../store/workspace'
 import { HOME_HASH } from '../store/workspace'
 import { BoardsDialog, ReadOnlyBanner, ShareDialog, VersionsDialog } from './Boards'
 import { NoAccess } from './NoAccess'
+import { GuestBar, GuestGone, guestUi } from './GuestView'
 import { flowKeys } from './flowFullScreen'
 import { Canvas } from './Canvas'
 import { BottomLeft, Help, ToolRail, Toast, TopLeft, TopRight } from './Chrome'
@@ -101,8 +102,11 @@ function App({ ws }: { ws: Workspace }) {
   const flowLeftTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const fileInput = useRef<HTMLInputElement>(null)
   const imageInput = useRef<HTMLInputElement>(null)
+  // Here by a guest link, not signed in: the board and little else (see GuestView.tsx).
+  const guest = ws.guestView
+  const [guestSignIn, setGuestSignIn] = useState(false)
 
-  const ui: Ui = {
+  const everything: Ui = {
     theme,
     setTheme: (t) => {
       applyTheme(t)
@@ -180,8 +184,13 @@ function App({ ws }: { ws: Workspace }) {
     openMenu: setMenu,
     closeMenu: () => setMenu(null),
   }
+  const ui = guest ? guestUi(everything) : everything
   const uiRef = useRef(ui)
   uiRef.current = ui
+  // Signed in from a guest's view: its sign-in screen is done with.
+  useEffect(() => {
+    if (!guest) setGuestSignIn(false)
+  }, [guest])
 
   // Something elsewhere asked the assistant a question: open it (it picks the question up).
   useEffect(() => {
@@ -271,7 +280,7 @@ function App({ ws }: { ws: Workspace }) {
       // A choose-a-password link pasted into this tab.
       if (ws.followReset(location.hash)) return
       // Back to Your boards, or away from it.
-      if (location.hash === HOME_HASH) return setDialog('boards')
+      if (location.hash === HOME_HASH) return ws.guestView ? undefined : setDialog('boards')
       setDialog((d) => (d === 'boards' ? null : d))
       void ws.openHash(location.hash).then((opened) => !opened && ws.syncAddress(true))
     }
@@ -317,7 +326,7 @@ function App({ ws }: { ws: Workspace }) {
       // Image and PDF export is for canvases; a wiki has nothing to draw.
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'e' && !isWiki(editor.board)) {
         e.preventDefault()
-        setDialog('export')
+        uiRef.current.openExport()
         return
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j') {
@@ -353,7 +362,7 @@ function App({ ws }: { ws: Workspace }) {
           setDialog((d) => (d === 'help' ? null : 'help'))
         } else if (ctrl && /^[zys]$/i.test(e.key)) {
           const result = editor.keyDown(e.key, { shift: e.shiftKey, ctrl: true })
-          if (result === 'save') void ws.saveFile(e.shiftKey)
+          if (result === 'save') uiRef.current.saveFile(e.shiftKey)
           if (result) e.preventDefault()
         } else if (e.altKey && !ctrl && altLetter(e) === 't') {
           // Alt T times the open page, as on a board it times the selection.
@@ -400,7 +409,7 @@ function App({ ws }: { ws: Workspace }) {
         return
       }
       const result = editor.keyDown(altLetter(e) ?? e.key, { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, alt: e.altKey })
-      if (result === 'save') void ws.saveFile(e.shiftKey)
+      if (result === 'save') uiRef.current.saveFile(e.shiftKey)
       if (result) e.preventDefault()
     }
     const onKeyUp = (e: KeyboardEvent) => {
@@ -497,6 +506,38 @@ function App({ ws }: { ws: Workspace }) {
   }, [dialog, ws])
   // A board that can't be opened: the link's, or one taken away while on it.
   const refused = ws.noAccess ?? (ws.live?.state === 'denied' && ws.liveInfo?.account ? ws.liveInfo.id : null)
+  if (guest) {
+    const gone = ws.guestGone
+    return (
+      <EditorContext.Provider value={editor}>
+        <UiContext.Provider value={ui}>
+          <div className={`app read-only guest-view${editor.notesOpen || editor.peek || editor.outlineOf !== null ? ' notes-open' : ''}`}>
+            {guestSignIn || ws.resetToken ? <SignIn onBack={gone ? undefined : () => setGuestSignIn(false)} /> : gone ? <GuestGone onSignIn={() => setGuestSignIn(true)} /> : null}
+            {!gone && (
+              <>
+                <BoardErrorBoundary key={ws.boardId ?? 'guest'} onUndo={() => editor.undo()} onBoards={() => location.reload()}>
+                  {wiki ? <WikiView /> : <Canvas />}
+                </BoardErrorBoundary>
+                <GuestBar onSignIn={() => setGuestSignIn(true)} onHelp={() => setDialog('help')} />
+                {!wiki && (
+                  <>
+                    <BottomLeft />
+                    <NotesPanel />
+                    <PagePeek />
+                    <OutlinePanel />
+                  </>
+                )}
+                <SearchPalette />
+              </>
+            )}
+            <Toast />
+            {dialog === 'help' && !gone && <Help onClose={close} wiki={wiki} onCredits={ui.openCredits} />}
+            {dialog === 'credits' && !gone && <CreditsDialog onClose={close} />}
+          </div>
+        </UiContext.Provider>
+      </EditorContext.Provider>
+    )
+  }
   return (
     <EditorContext.Provider value={editor}>
       <UiContext.Provider value={ui}>

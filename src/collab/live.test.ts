@@ -6,7 +6,7 @@ import { fakeMeasure } from '../model/test-helpers'
 import type { Item } from '../model/types'
 import { LiveSession, liveUrl } from './live'
 import { Room } from './room'
-import { ID_BLOCK, type ClientMessage, type ServerMessage } from './protocol'
+import { guestFromHash, guestHash, ID_BLOCK, liveFromHash, type ClientMessage, type ServerMessage } from './protocol'
 
 class FakeSocket {
   static OPEN = 1
@@ -42,6 +42,42 @@ function session() {
 }
 
 afterEach(() => vi.unstubAllGlobals())
+
+describe('guest links', () => {
+  const KEY = 'aB3_-'.repeat(6) + 'zz'
+  it('are read from an address, with their server and whatever else follows', () => {
+    expect(guestFromHash(`#guest=board123.${KEY}`)).toEqual({ id: 'board123', key: KEY, guest: true })
+    expect(guestFromHash(`#guest=board123.${KEY}&page=p2&server=${encodeURIComponent('https://bc.example/app/')}`)).toEqual({ id: 'board123', key: KEY, guest: true, server: 'https://bc.example/app/' })
+    // And written the same way back.
+    const link = { id: 'board123', key: KEY, guest: true as const, server: 'https://bc.example/app/' }
+    expect(guestFromHash(`#${guestHash(link)}`)).toEqual(link)
+    expect(guestHash({ id: 'board123', key: KEY })).toBe(`guest=board123.${KEY}`)
+  })
+
+  it('are nothing else: not a key cut short, not another kind of link', () => {
+    expect(guestFromHash('#guest=board123')).toBeNull()
+    expect(guestFromHash('#guest=board123.short')).toBeNull()
+    expect(guestFromHash(`#guest=board123.${KEY}<script>`)).toBeNull()
+    expect(guestFromHash(`#live=board123.${KEY}`)).toBeNull()
+    expect(guestFromHash(`#open=board123`)).toBeNull()
+    // And a guest link is never taken for a link that lets its holder edit.
+    expect(liveFromHash(`#guest=board123.${KEY}`)).toBeNull()
+  })
+
+  it('never send a wave or a word from the guest’s end', () => {
+    vi.stubGlobal('WebSocket', FakeSocket)
+    const editor = new Editor(emptyBoard(), fakeMeasure)
+    const live = new LiveSession(editor, 'https://bc.example/', { id: 'board123', key: KEY, guest: true }, { name: 'Guest', color: '#1c7ed6' })
+    const ws = FakeSocket.last!
+    ws.onopen?.()
+    ws.deliver({ t: 'hello', board: emptyBoard('Shared'), version: 1, you: { id: 'me', role: 'view', idBase: ID_BLOCK }, peers: [] })
+    expect(live.state).toBe('live')
+    const before = ws.sent.length
+    expect(editor.sendSignal?.({ kind: 'emote', emoji: '👋' } as never)).toBe(false)
+    expect(ws.sent.length).toBe(before)
+    expect(editor.readOnly).toBe(true)
+  })
+})
 
 describe('live sessions', () => {
   it('builds the socket address from the server and link', () => {

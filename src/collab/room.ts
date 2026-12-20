@@ -49,8 +49,28 @@ export interface Member {
    * off limits to them; left out (shared by key), nobody manages and protection is the app's guard.
    */
   manages?: boolean
+  /**
+   * Here by a guest link (servers with accounts): they watch, as "Guest" unless they're signed in,
+   * and send nothing but where they're looking.
+   */
+  guest?: true
   /** Ends their connection (with a WebSocket close code), when what they may do here has changed. */
   close?: (code: number, reason: string) => void
+}
+
+/**
+ * A guest link (servers with accounts): anyone with its key can view the board without an account,
+ * until it's turned off or `expires`.
+ */
+export interface GuestLink {
+  key: string
+  /** Who turned it on or last changed it (a user id): it works while they could still make one. */
+  by: string
+  made: number
+  expires?: number
+  /** How often it's been opened, and when last. */
+  opens?: number
+  last?: number
 }
 
 const SIGNALS_PER_5S = 15
@@ -72,6 +92,7 @@ export interface RoomData {
   /** Servers with accounts: whose board it is, and who else may view, edit or manage it. */
   owner?: string
   access?: { who: 'user' | 'group'; id: string; level: 'view' | 'edit' | 'manage' }[]
+  guest?: GuestLink
 }
 
 const MAX_PATCHES = 5000
@@ -154,10 +175,17 @@ export class Room {
         m.presence.name = m.user.name.slice(0, 40)
         m.presence.user = m.user.id
       }
+      // And someone here by a guest link is "Guest", whatever name their browser sends.
+      if (m.presence && m.guest) {
+        if (!m.user) m.presence.name = 'Guest'
+        m.presence.guest = true
+      }
       if (m.presence) this.broadcast({ t: 'presence', peer: { id, role: m.role, ...m.presence } }, id)
       return
     }
     if (msg.t === 'signal') {
+      // Guests watch: no emotes, no cursor chat.
+      if (m.guest) return
       const sig = sanitizeSignal(msg.signal)
       if (!sig) return
       const now = this.now()

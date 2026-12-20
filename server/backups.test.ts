@@ -362,4 +362,17 @@ describe('deleted boards on a server with accounts', () => {
     const log = (await s.call('GET', '/api/admin/audit?kind=boards', s.ann)).body.entries as { action: string }[]
     expect(log.map((e) => e.action)).toContain('board.undelete')
   })
+
+  it('come back without their guest link: nobody without an account sees a board because it was put back', async () => {
+    const s = await server()
+    const id = String((await s.call('POST', '/api/boards', s.ann, { board: emptyBoard('Trip') })).body.id)
+    const on = await s.call('PUT', `/api/boards/${id}/access`, s.ann, { guest: { on: true, days: null } })
+    const key = String((on.body.guest as { key: string }).key)
+    expect(s.rooms.get(id)!.data.guest?.key).toBe(key)
+    await s.call('DELETE', `/api/boards/${id}`, s.ann)
+    expect((await s.call('POST', `/api/backups/deleted/${id}/restore`, s.ann)).status).toBe(200)
+    expect(s.rooms.get(id)!.data.guest).toBeUndefined()
+    expect((await s.call('GET', `/api/boards/${id}/access`, s.ann)).body.guest ?? null).toBeNull()
+    expect(((await s.call('GET', '/api/boards', s.ann)).body.boards as { guest?: boolean }[])[0].guest).toBeUndefined()
+  })
 })

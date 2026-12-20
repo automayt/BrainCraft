@@ -554,6 +554,13 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
     return send(res, 200, { ...report, busiest, ...statsCache.stats, people: accounts.store.users.filter((u) => !u.disabled).length })
   }
 
+  // GET /api/admin/guest-links → admins: every board and wiki that anyone with a link can view.
+  if (accounts && parts[1] === 'admin' && parts[2] === 'guest-links' && parts.length === 3) {
+    if (req.method !== 'GET') return send(res, 405, { error: 'Method not allowed' })
+    if (someone?.role !== 'admin') return send(res, someone ? 403 : 401, { error: 'Only admins can see every guest link' })
+    return send(res, 200, { links: accountBoards!.guestLinks() })
+  }
+
   // GET /api/admin/backups → how the backups stand; POST → a version of every board now;
   // GET /api/admin/backup → everything this server keeps, as a .tar.gz.
   if (accounts && parts[1] === 'admin' && (parts[2] === 'backups' || parts[2] === 'backup') && parts.length === 3) {
@@ -807,6 +814,7 @@ server.on('upgrade', (req, socket, head) => {
   let role: Role | null = null
   let user: { id: string; name: string } | undefined
   let manages: boolean | undefined
+  let guest = false
   try {
     const url = parseUrl(req)
     // Someone with the app open, on any board or none: told when there's news (see accounts/inbox.ts).
@@ -833,8 +841,10 @@ server.on('upgrade', (req, socket, head) => {
       // With accounts, the session decides (and the page must be the server's own).
       const who = accountBoards.socket(req, room)
       role = who?.role ?? null
-      user = who ? { id: who.user.id, name: who.user.name } : undefined
+      user = who?.user ? { id: who.user.id, name: who.user.name } : undefined
+      // Someone here by guest link manages nothing, whoever they are.
       manages = who ? who.level === 'manage' : undefined
+      guest = !!who?.guest
     } else role = room?.roleFor(url!.searchParams.get('key'), safeEqual) ?? null
   } catch (err) {
     log('upgrade error', err)
@@ -847,10 +857,10 @@ server.on('upgrade', (req, socket, head) => {
   wss.handleUpgrade(req, socket, head, (ws: WebSocket) => {
     const id = randomBytes(6).toString('base64url')
     const sendTo = (msg: ServerMessage) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(msg))
-    room.join({ id, role, send: sendTo, close: (code, reason) => ws.close(code, reason), ...(user ? { user } : {}), ...(manages !== undefined ? { manages } : {}) })
+    room.join({ id, role, send: sendTo, close: (code, reason) => ws.close(code, reason), ...(user ? { user } : {}), ...(manages !== undefined ? { manages } : {}), ...(guest ? { guest: true as const } : {}) })
     usage.count('board.open')
     if (user) usage.seen(user.id)
-    log('joined', room.data.id, id, role, `(${room.members.size} here)`)
+    log('joined', room.data.id, id, guest ? 'guest' : role, `(${room.members.size} here)`)
     ws.on('message', (data) => {
       let msg: ClientMessage | undefined
       try {
@@ -870,6 +880,9 @@ server.on('upgrade', (req, socket, head) => {
     })
   })
 })
+
+// A guest link that has run out lets go of whoever is still watching by it.
+if (accountBoards) setInterval(() => accountBoards.recheckGuests(), 60_000).unref()
 
 // Backups: a first round soon after starting (every board), then every ten minutes.
 if (backups) {

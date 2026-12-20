@@ -873,6 +873,10 @@ shares live exactly like a board.
   run them, letting them do only what they may do themselves.
 - Every board has an **owner** and an **Access** list of people and groups who
   can view, edit or manage it; the secret share links stop working.
+- A **guest link** lets someone without an account look at one board or wiki,
+  and only look. People in a group with *Make guest links* turn one on from
+  **Access**, for a set time or until it's turned off; each opening is in the
+  activity log, and admins see every link under **Admin… → Guest links**.
 - Sign in with a password, or **single sign-on** with any OpenID Connect
   provider (Entra ID, Okta, Google, Keycloak, Authentik…), with groups taken
   from the provider. A built-in pretend provider lets you try it all locally.

@@ -1188,6 +1188,18 @@ export function ReadOnlyBanner() {
 export function LiveViewerBanner() {
   const ws = useWorkspace()
   if (ws.readOnly || !ws.viewOnly) return null
+  // Someone signed in who came by a guest link: told once what that means. (A guest who isn't has it in their top bar.)
+  if (ws.liveInfo?.guest) {
+    if (ws.guestView) return null
+    return (
+      <div className="viewer-banner island no-canvas" role="status">
+        <span className="readonly-dot" aria-hidden="true" />
+        <span>
+          <strong>Here by a guest link</strong> · you can look around, not change anything. Ask whoever manages it for access of your own.
+        </span>
+      </div>
+    )
+  }
   // With accounts there are no links to ask for: whoever owns the board gives access.
   const owner = ws.liveInfo?.account ? ws.serverBoards.find((b) => b.id === ws.liveInfo!.id)?.owner : undefined
   const ask = ws.liveInfo?.account ? `Ask ${owner && owner.id !== ws.account?.user?.id ? owner.name : 'whoever manages it'} for edit access to join in.` : 'Ask for the edit link to join in.'

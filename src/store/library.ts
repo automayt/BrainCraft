@@ -20,6 +20,8 @@ export interface LiveInfo {
   viewKey?: string
   /** A board on a server with accounts: opened by signing in, not by a key. */
   account?: boolean
+  /** Opened by a guest link on a server with accounts: `key` is the link's, and it only views. */
+  guest?: true
 }
 
 export interface BoardMeta {
@@ -192,7 +194,12 @@ export class Library {
 
   /** The board in this browser that is a copy of live board `liveId` on `server`. */
   async findLive(server: string, liveId: string): Promise<BoardMeta | undefined> {
-    return (await this.list()).find((m) => m.live?.id === liveId && m.live.server === server)
+    return (await this.list()).find((m) => m.live?.id === liveId && m.live.server === server && !m.live.guest)
+  }
+
+  /** The copy this browser keeps of a board opened by guest link (apart from one opened as yourself). */
+  async findGuest(server: string, liveId: string): Promise<BoardMeta | undefined> {
+    return (await this.list()).find((m) => m.live?.guest && m.live.id === liveId && m.live.server === server)
   }
 
   async rename(id: string, title: string) {

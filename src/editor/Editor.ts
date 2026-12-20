@@ -3057,6 +3057,8 @@ export class Editor {
   // ----- selection commands ------------------------------------------------------
 
   deleteSelection() {
+    // Nothing goes from a board that can't be changed, so nothing is said to have gone.
+    if (this.readOnly) return
     const items = new Set<Id>()
     if (this.selectedItems.some((i) => i.locked)) this.setStatus('Locked objects stay — unlock them to delete')
     for (const id of [...this.selection].filter((x) => !B.getItem(this.board, x)?.locked)) {

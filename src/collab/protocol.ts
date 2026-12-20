@@ -17,6 +17,8 @@ export interface Presence {
   view: Rect | null
   /** Their account's id, on a server with accounts (set by the server, never by the browser). */
   user?: string
+  /** Here by a guest link, without access of their own (set by the server too). */
+  guest?: true
 }
 
 export interface PeerInfo extends Presence {
@@ -59,12 +61,27 @@ export interface LiveLink {
   id: string
   key: string
   server?: string
+  /** A guest link (`#guest=ID.KEY`): view only, on a server with accounts, for people without one. */
+  guest?: true
 }
+
+const LINK = /^([A-Za-z0-9_-]{6,64})\.([A-Za-z0-9_-]{16,128})$/
+
+/** A guest link's board and key, or null when the hash isn't one. */
+export function guestFromHash(hash: string): LiveLink | null {
+  const params = new URLSearchParams(hash.replace(/^#/, ''))
+  const m = LINK.exec(params.get('guest') ?? '')
+  if (!m) return null
+  const server = params.get('server')
+  return { id: m[1], key: m[2], guest: true, ...(server ? { server } : {}) }
+}
+
+export const guestHash = (l: LiveLink) => `guest=${l.id}.${l.key}${l.server ? `&server=${encodeURIComponent(l.server)}` : ''}`
 
 export function liveFromHash(hash: string): LiveLink | null {
   const params = new URLSearchParams(hash.replace(/^#/, ''))
   const live = params.get('live')
-  const m = live && /^([A-Za-z0-9_-]{6,64})\.([A-Za-z0-9_-]{16,128})$/.exec(live)
+  const m = live && LINK.exec(live)
   if (!m) return null
   const server = params.get('server')
   return { id: m[1], key: m[2], ...(server ? { server } : {}) }

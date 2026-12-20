@@ -13,7 +13,7 @@ const signInErrorOf = (hash: string) => {
  * The door to a server with accounts: create the first admin on a fresh server, sign in with a
  * password or single sign-on, or choose a password from a link an admin sent.
  */
-export function SignIn() {
+export function SignIn({ onBack }: { onBack?: () => void } = {}) {
   const ws = useWorkspace()
   const account = ws.account!
   // A choose-a-password link's token is the workspace's to keep: the address bar moves on.
@@ -106,6 +106,13 @@ export function SignIn() {
           {busy ? 'One moment…' : mode === 'setup' ? 'Create the admin account' : mode === 'reset' ? 'Save and sign in' : 'Sign in'}
         </button>
         {mode === 'login' && <p className="muted signin-note">No account? Ask whoever runs this server to add you.</p>}
+        {mode === 'login' && onBack && (
+          <p className="muted signin-note">
+            <button type="button" className="link" onClick={onBack}>
+              Back to what the guest link shows
+            </button>
+          </p>
+        )}
         {mode === 'reset' && (
           <p className="muted signin-note">
             {/* A link that's been used or has run out leaves a way on. */}

@@ -388,6 +388,129 @@ describe('live links', () => {
   })
 })
 
+describe('guest links', () => {
+  /** The server's end of a live session, as far as a guest needs one. */
+  class FakeSocket {
+    static OPEN = 1
+    static all: FakeSocket[] = []
+    readyState = 1
+    sent: unknown[] = []
+    onopen: (() => void) | null = null
+    onmessage: ((e: { data: string }) => void) | null = null
+    onclose: ((e?: { code?: number }) => void) | null = null
+    url: string
+    constructor(url: string) {
+      this.url = url
+      // Only this test's sessions: an earlier test's may still be trying to reconnect.
+      if (url.includes(KEY)) FakeSocket.all.push(this)
+    }
+    send(data: string) {
+      this.sent.push(JSON.parse(data))
+    }
+    close() {}
+    hello(title: string) {
+      const board = { ...emptyBoard(title), items: [{ id: 1, kind: 'sticky', x: 0, y: 0, w: 100, h: 100, color: '#fff9b1', text: 'Seen by a guest', fontSize: 22 }], nextId: 2 }
+      this.onopen?.()
+      this.onmessage?.({ data: JSON.stringify({ t: 'hello', board, version: 1, you: { id: 'g1', role: 'view', idBase: 1000 }, peers: [] }) })
+    }
+  }
+  const KEY = 'gK3y_'.repeat(6) + 'ab'
+  const SERVER = 'https://bc.example/'
+  const LINK = `#guest=guestroom1.${KEY}&server=${encodeURIComponent(SERVER)}`
+  /** A server with accounts, and nobody signed in here. */
+  const nobody = { accounts: true, setup: false, user: null, permissions: [] } as never
+  const socket = () => vi.waitFor(() => expect(FakeSocket.all.length).toBeGreaterThan(0)).then(() => FakeSocket.all.at(-1)!)
+  async function guest() {
+    FakeSocket.all = []
+    vi.stubGlobal('WebSocket', FakeSocket)
+    const made = await workspace()
+    made.ws.account = nobody
+    return made
+  }
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('open the board to look at, by the link’s key, with nothing else of the app around it', async () => {
+    const { ws, editor } = await guest()
+    expect(ws.guestView).toBe(false)
+    const opening = ws.openHash(LINK)
+    const s = await socket()
+    expect(s.url).toBe(`wss://bc.example/api/boards/guestroom1/live?key=${KEY}`)
+    s.hello('Trip plan')
+    expect(await opening).toBe(true)
+    expect(editor.board.title).toBe('Trip plan')
+    expect(editor.readOnly).toBe(true)
+    expect(ws.liveInfo).toMatchObject({ id: 'guestroom1', key: KEY, role: 'view', guest: true })
+    expect(ws.guestView).toBe(true)
+    expect(ws.guestGone).toBe(false)
+    // A guest can't send a wave or a word, only look.
+    expect(editor.sendSignal?.({ kind: 'emote', emoji: '👋' } as never)).toBe(false)
+    ws.dispose()
+  })
+
+  it('say the link doesn’t work when the server refuses it, and keep nothing of the board', async () => {
+    const { ws, editor } = await guest()
+    const opening = ws.openHash(LINK)
+    const s = await socket()
+    s.hello('Trip plan')
+    await opening
+    const local = ws.boardId!
+    // Turned off while they were looking.
+    s.onclose?.({ code: 4403 })
+    await vi.waitFor(() => expect(ws.guestGone).toBe(true))
+    expect(editor.board.items).toEqual([])
+    expect(editor.board.title).toBe('')
+    expect(await ws.library.load(local)).toBeNull()
+    expect(await ws.library.findGuest(SERVER, 'guestroom1')).toBeUndefined()
+    // Still the guest's screen, saying so: not a sign-in wall and not their last board.
+    expect(ws.guestView).toBe(true)
+    ws.dispose()
+  })
+
+  it('never show what the board held last time, before the server answers', async () => {
+    const { ws, editor, kv } = await guest()
+    const opening = ws.openHash(LINK)
+    ;(await socket()).hello('Trip plan')
+    await opening
+    await ws.flush()
+    ws.dispose()
+    // Next visit: the same browser, the same link, and the server hasn't answered yet.
+    FakeSocket.all = []
+    const again = new Editor(emptyBoard(), fakeMeasure)
+    const ws2 = await Workspace.start(again, kv, '')
+    ws2.account = nobody
+    // A guest's copy isn't the board to come back to.
+    expect(ws2.liveInfo?.guest).toBeFalsy()
+    const reopening = ws2.openHash(LINK)
+    await socket()
+    await vi.waitFor(() => expect(ws2.liveInfo?.guest).toBe(true))
+    expect(again.board.items).toEqual([])
+    FakeSocket.all.at(-1)!.hello('Trip plan, since')
+    await reopening
+    expect(again.board.title).toBe('Trip plan, since')
+    expect(editor.board.title).toBe('Trip plan')
+    ws2.dispose()
+  })
+
+  it('keep the guest link as the address, with the wiki page that’s open', async () => {
+    const { ws, editor } = await guest()
+    const at = { hash: LINK, pathname: '/', search: '', origin: 'https://other.example', href: `https://other.example/${LINK}` }
+    const set = (_s: unknown, _t: string, url: string) => void (at.hash = url.includes('#') ? url.slice(url.indexOf('#')) : '')
+    vi.stubGlobal('location', at)
+    vi.stubGlobal('history', { replaceState: set, pushState: set })
+    const opening = ws.openHash(LINK)
+    ;(await socket()).hello('Trip plan')
+    await opening
+    ws.syncAddress()
+    expect(at.hash).toBe(LINK)
+    // The link a guest copies is the one they came by, never a link that needs an account.
+    expect(ws.webLink()).toBe(`https://other.example/${LINK}`)
+    // Somewhere this link doesn't reach.
+    await ws.openLink({ board: 'another-board' })
+    expect(editor.status).toMatch(/another board/)
+    ws.dispose()
+  })
+})
+
 describe('the assistant’s changes elsewhere', () => {
   it('makes a new wiki without leaving the open board, and adds pages to one in this browser', async () => {
     const { ws, editor } = await workspace()
