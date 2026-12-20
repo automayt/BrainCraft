@@ -836,7 +836,8 @@ shares live exactly like a board.
   from its frame (**Continue**): the same notes, transcript and frame go on,
   and the whole is reviewed again. Voices, once they have a name (given, or
   worked out by the assistant), are known in every meeting after, and a name
-  corrected once changes everywhere. **Remembered voices** (Ctrl K) looks
+  corrected once changes everywhere. **Remembered voices** (Ctrl K, or
+  **Admin… → Voices**) looks
   after them across boards: rename, join two that are one person, take back
   a meeting where someone got the wrong name, or forget, with 30 days to
   undo. On a call,

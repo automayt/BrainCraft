@@ -191,6 +191,17 @@ next time they open the app; leave it empty for the usual name. Without
 accounts, set `BRAINCRAFT_APP_NAME` on the server instead (it's also the name
 admins go back to). Renaming is noted in the activity log.
 
+## Voices
+
+**Admin… → Voices** is where the voices the server knows by name are looked
+after, across every board: rename one, join two that are one person, take
+back a meeting where someone was given the wrong name, forget one, and put
+any of that back for 30 days. Admins can also delete for good, and save the
+voices as a file or bring one in. It is the same thing as **Remembered
+voices** (Ctrl K), which everyone who may use the assistant has without the
+last two. How alike two voices must sound to be one person is set under
+**Admin… → Meetings**.
+
 ## Announcements
 
 **Admin… → Announcement** puts one line at the top of the app for everyone

@@ -694,7 +694,9 @@ each person's ideas down as theirs.
   theirs, and the speaker timeline and mind map are made again with one of
   them, not two.
 - **Remembered voices** (Ctrl K → Remembered voices, or the assistant's
-  settings, or the link under People). A voice with a name is known in every
+  settings, or the link under People; for admins it is also
+  **Admin… → Voices**, beside **Meetings**, where how alike two voices must
+  sound is set). A voice with a name is known in every
   meeting on the server, on every board, for everyone who uses it, so this
   is where one is put right after the meeting it came from:
   - Each voice says how often it's been heard, in how many meetings, and

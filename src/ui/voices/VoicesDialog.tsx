@@ -4,9 +4,12 @@
  * so this is where a wrong one is put right: a name corrected or said to be right, two voices that
  * are one person joined, one meeting's mistake taken back, a voice forgotten. Whatever goes can be
  * put back for a month.
+ *
+ * It is a window of its own (Ctrl K, the assistant's settings, a meeting's People), and the same
+ * thing is a tab of the Admin window, beside the settings for how voices are told apart.
  */
 
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type FormEvent, type KeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { loadSettings } from '../../ai/settings'
 import { useDialog } from '../useDialog'
 import { useEscape } from '../useEscape'
@@ -16,9 +19,31 @@ import { type BinnedVoice, type KnownVoice, type VoiceSort, type VoicesState, bi
 type Act = { id: string; what: 'rename'; draft: string } | { id: string; what: 'join'; into: string } | { id: string; what: 'meetings' }
 
 export function VoicesDialog({ onClose }: { onClose: () => void }) {
-  const ws = useWorkspace()
   const ref = useRef<HTMLDivElement>(null)
   useDialog(ref)
+  return (
+    <div className="modal-backdrop no-canvas" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div ref={ref} className="modal voices-dialog" role="dialog" aria-modal="true" aria-label="Remembered voices">
+        <header>
+          <h2>Remembered voices</h2>
+          <button className="icon-btn" aria-label="Close" onClick={onClose}>
+            ×
+          </button>
+        </header>
+        <VoicesPanel onClose={onClose} />
+      </div>
+    </div>
+  )
+}
+
+/**
+ * The voices and what can be done about them: the window's whole body. With `onClose` it is a
+ * window's (Escape leaves what's being typed first, and the window after); without, it sits in
+ * another window, which Escape closes only when nothing here is being typed. `more` goes under
+ * the opening words.
+ */
+export function VoicesPanel({ onClose, more }: { onClose?: () => void; more?: ReactNode }) {
+  const ws = useWorkspace()
   const api = useMemo(() => (ws.server ? voicesApi(ws.server, loadSettings().password) : null), [ws.server])
   const [state, setState] = useState<VoicesState | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
@@ -32,7 +57,14 @@ export function VoicesDialog({ onClose }: { onClose: () => void }) {
   const [sure, setSure] = useState<string | null>(null)
   const filePick = useRef<HTMLInputElement>(null)
   // Escape leaves what's being typed first, and the window after.
-  useEscape(() => (act && act.what !== 'meetings' ? setAct(null) : onClose()))
+  const typing = !!act && act.what !== 'meetings'
+  useEscape(() => (typing ? setAct(null) : onClose?.()), !!onClose)
+  /** In another window, which has its own Escape: the key stops here while something is being typed. */
+  const keepEscape = (e: KeyboardEvent) => {
+    if (onClose || e.key !== 'Escape' || !typing) return
+    e.stopPropagation()
+    setAct(null)
+  }
 
   const load = useCallback(async () => {
     if (!api) return
@@ -272,113 +304,104 @@ export function VoicesDialog({ onClose }: { onClose: () => void }) {
   )
 
   return (
-    <div className="modal-backdrop no-canvas" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={ref} className="modal voices-dialog" role="dialog" aria-modal="true" aria-label="Remembered voices">
-        <header>
-          <h2>Remembered voices</h2>
-          <button className="icon-btn" aria-label="Close" onClick={onClose}>
+    <div className={`voices-body${onClose ? '' : ' voices-within'}`} onKeyDown={keepEscape}>
+      <p className="muted voices-intro">
+        A voice with a name is known in every meeting on this server: on every board, for everyone who uses it. What you change here counts from the next thing said, and whatever you forget, join or take back can be put back for{' '}
+        {state?.binDays ?? 30} days.
+      </p>
+      {more}
+      {note && (
+        <p className={`voices-note${note.bad ? ' bad' : ''}`} role={note.bad ? 'alert' : 'status'}>
+          <span>{note.text}</span>
+          {note.undo && (
+            <button type="button" className="link" disabled={busy} onClick={() => putBack(note.undo!)}>
+              Undo
+            </button>
+          )}
+          <button type="button" className="icon-btn" aria-label="Dismiss" onClick={() => setNote(null)}>
             ×
           </button>
-        </header>
-        <div className="voices-body">
-          <p className="muted voices-intro">
-            A voice with a name is known in every meeting on this server: on every board, for everyone who uses it. What you change here counts from the next thing said, and whatever you forget, join or take back can be put back for{' '}
-            {state?.binDays ?? 30} days.
-          </p>
-          {note && (
-            <p className={`voices-note${note.bad ? ' bad' : ''}`} role={note.bad ? 'alert' : 'status'}>
-              <span>{note.text}</span>
-              {note.undo && (
-                <button type="button" className="link" disabled={busy} onClick={() => putBack(note.undo!)}>
-                  Undo
-                </button>
-              )}
-              <button type="button" className="icon-btn" aria-label="Dismiss" onClick={() => setNote(null)}>
-                ×
-              </button>
-            </p>
-          )}
-          {!api ? (
-            <p>Voices are remembered by a BrainCraft server, and this board isn’t on one.</p>
-          ) : problem ? (
-            <p role="alert">Couldn’t list the voices: {problem}</p>
-          ) : !state ? (
-            <p className="muted">Looking…</p>
+        </p>
+      )}
+      {!api ? (
+        <p>Voices are remembered by a BrainCraft server, and this board isn’t on one.</p>
+      ) : problem ? (
+        <p role="alert">Couldn’t list the voices: {problem}</p>
+      ) : !state ? (
+        <p className="muted">Looking…</p>
+      ) : (
+        <>
+          {!voices.length ? (
+            <p className="voices-none">No voices are remembered yet. Once a voice in a meeting has a name (you give it one, or the assistant works it out), it’s known in every meeting after, and it’s listed here.</p>
           ) : (
             <>
-              {!voices.length ? (
-                <p className="voices-none">No voices are remembered yet. Once a voice in a meeting has a name (you give it one, or the assistant works it out), it’s known in every meeting after, and it’s listed here.</p>
-              ) : (
-                <>
-                  <div className="voices-tools">
-                    <input type="search" value={find} placeholder={`Find among ${voices.length === 1 ? 'the one voice' : `${voices.length} voices`}`} aria-label="Find a voice by name" onChange={(e) => setFind(e.target.value)} />
-                    <label>
-                      <span className="muted">Order</span>
-                      <select value={sort} onChange={(e) => setSort(e.target.value as VoiceSort)}>
-                        <option value="name">By name</option>
-                        <option value="recent">Last heard first</option>
-                        <option value="heard">Most heard first</option>
-                      </select>
-                    </label>
-                  </div>
-                  {look && (
-                    <p className="voices-look">
-                      <span>{look}</span>
-                      <button type="button" className="link" aria-pressed={onlyLook} onClick={() => setOnlyLook(!onlyLook)}>
-                        {onlyLook ? 'Show all' : 'Show only these'}
-                      </button>
-                    </p>
-                  )}
-                  {rows.length ? <ul className="voices-list">{rows.map(row)}</ul> : <p className="muted voices-none">No voice {onlyLook ? 'that wants looking at ' : ''}matches “{find.trim()}”.</p>}
-                </>
-              )}
-              {!!state.bin.length && (
-                <section className="voices-bin" aria-label="Forgotten, joined or taken back">
-                  <h3>Forgotten, joined or taken back</h3>
-                  <ul>{state.bin.map(binRow)}</ul>
-                </section>
-              )}
-              {!!state.changes.length && (
-                <details className="voices-changes">
-                  <summary>What’s changed lately</summary>
-                  <ul>
-                    {state.changes.map((c, k) => (
-                      <li key={k}>
-                        <time dateTime={new Date(c.at).toISOString()} className="muted">
-                          {moment(c.at)}
-                        </time>
-                        <span>{changeLine(c)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              )}
-              {state.can.files && (
-                <div className="voices-files">
-                  <button type="button" disabled={busy || !voices.length} onClick={saveCopy}>
-                    Save a copy
+              <div className="voices-tools">
+                <input type="search" value={find} placeholder={`Find among ${voices.length === 1 ? 'the one voice' : `${voices.length} voices`}`} aria-label="Find a voice by name" onChange={(e) => setFind(e.target.value)} />
+                <label>
+                  <span className="muted">Order</span>
+                  <select value={sort} onChange={(e) => setSort(e.target.value as VoiceSort)}>
+                    <option value="name">By name</option>
+                    <option value="recent">Last heard first</option>
+                    <option value="heard">Most heard first</option>
+                  </select>
+                </label>
+              </div>
+              {look && (
+                <p className="voices-look">
+                  <span>{look}</span>
+                  <button type="button" className="link" aria-pressed={onlyLook} onClick={() => setOnlyLook(!onlyLook)}>
+                    {onlyLook ? 'Show all' : 'Show only these'}
                   </button>
-                  <button type="button" disabled={busy} onClick={() => filePick.current?.click()}>
-                    Bring in a copy
-                  </button>
-                  <input
-                    ref={filePick}
-                    type="file"
-                    accept=".json,application/json"
-                    hidden
-                    onChange={(e) => {
-                      const file = e.target.files?.[0]
-                      e.target.value = ''
-                      if (file && api) void run(async () => ({ text: broughtInLine(await api.bringIn(file)) }))
-                    }}
-                  />
-                  <p className="muted">A copy is for safe keeping, or for another BrainCraft server that tells voices apart with the same speaker model. Bringing one in adds the voices this server doesn’t know, and leaves the rest as they are.</p>
-                </div>
+                </p>
               )}
+              {rows.length ? <ul className="voices-list">{rows.map(row)}</ul> : <p className="muted voices-none">No voice {onlyLook ? 'that wants looking at ' : ''}matches “{find.trim()}”.</p>}
             </>
           )}
-        </div>
-      </div>
+          {!!state.bin.length && (
+            <section className="voices-bin" aria-label="Forgotten, joined or taken back">
+              <h3>Forgotten, joined or taken back</h3>
+              <ul>{state.bin.map(binRow)}</ul>
+            </section>
+          )}
+          {!!state.changes.length && (
+            <details className="voices-changes">
+              <summary>What’s changed lately</summary>
+              <ul>
+                {state.changes.map((c, k) => (
+                  <li key={k}>
+                    <time dateTime={new Date(c.at).toISOString()} className="muted">
+                      {moment(c.at)}
+                    </time>
+                    <span>{changeLine(c)}</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {state.can.files && (
+            <div className="voices-files">
+              <button type="button" disabled={busy || !voices.length} onClick={saveCopy}>
+                Save a copy
+              </button>
+              <button type="button" disabled={busy} onClick={() => filePick.current?.click()}>
+                Bring in a copy
+              </button>
+              <input
+                ref={filePick}
+                type="file"
+                accept=".json,application/json"
+                hidden
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  e.target.value = ''
+                  if (file && api) void run(async () => ({ text: broughtInLine(await api.bringIn(file)) }))
+                }}
+              />
+              <p className="muted">A copy is for safe keeping, or for another BrainCraft server that tells voices apart with the same speaker model. Bringing one in adds the voices this server doesn’t know, and leaves the rest as they are.</p>
+            </div>
+          )}
+        </>
+      )}
     </div>
   )
 }

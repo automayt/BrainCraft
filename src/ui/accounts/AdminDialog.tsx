@@ -5,10 +5,11 @@ import { copyText } from '../copyText'
 import { useWorkspace } from '../useWorkspace'
 import { appName } from '../../store/brand'
 import { UsagePanel } from './UsagePanel'
+import { VoicesPanel } from '../voices/VoicesDialog'
 import { type VoiceKey, VOICE_TIPS, voiceStep } from './voiceTips'
 import { type BackupStatus, backupNow, backupStatus, sizeLabel } from '../../store/serverBackups'
 
-type Tab = 'people' | 'groups' | 'boards' | 'usage' | 'activity' | 'backups' | 'notice' | 'meetings' | 'signin' | 'branding'
+type Tab = 'people' | 'groups' | 'boards' | 'usage' | 'activity' | 'backups' | 'notice' | 'voices' | 'meetings' | 'signin' | 'branding'
 
 /**
  * Admins: people (add, role, groups, turn off, password links), groups (what their members may
@@ -43,6 +44,7 @@ export function AdminDialog({ onClose }: { onClose: () => void }) {
     ['activity', 'Activity'],
     ['backups', 'Backups'],
     ['notice', 'Announcement'],
+    ['voices', 'Voices'],
     ['meetings', 'Meetings'],
     ['signin', 'Sign-in'],
     ['branding', 'Branding'],
@@ -93,8 +95,19 @@ export function AdminDialog({ onClose }: { onClose: () => void }) {
           <Announcement />
         ) : tab === 'branding' ? (
           <Branding />
+        ) : tab === 'voices' ? (
+          <VoicesPanel
+            more={
+              <p className="muted voices-intro">
+                One person keeps turning into two, or two into one?{' '}
+                <button type="button" className="link" onClick={() => setTab('meetings')}>
+                  Change how voices are told apart
+                </button>
+              </p>
+            }
+          />
         ) : tab === 'meetings' ? (
-          <MeetingVoices />
+          <MeetingVoices onVoices={() => setTab('voices')} />
         ) : (
           <SignInInfo />
         )}
@@ -256,7 +269,7 @@ const VOICE_CONTROLS: { key: VoiceKey; label: string; hint: string }[] = [
 ]
 
 /** How alike voices must sound in MeetingNotes to be one person, or someone remembered. */
-function MeetingVoices() {
+function MeetingVoices({ onVoices }: { onVoices: () => void }) {
   const ws = useWorkspace()
   const [saved, setSaved] = useState<VoicesShown | null | undefined>(undefined)
   const [draft, setDraft] = useState<VoiceSettings | null>(null)
@@ -296,6 +309,12 @@ function MeetingVoices() {
       <p className="muted">
         In MeetingNotes, the server puts each phrase to a voice, so the notes know who said what. These say how alike two phrases must sound to be the same
         person. Different people usually come out about 0.5 to 0.6 alike, and the same person about 0.8 to 0.95. Changes apply from the next phrase heard.
+      </p>
+      <p className="muted">
+        A voice with the wrong name, or one person under two names?{' '}
+        <button type="button" className="link" onClick={onVoices}>
+          Look after the remembered voices
+        </button>
       </p>
       <p className="muted">
         The first two are for ordinary sound. People heard through one microphone, one room or one call all sound more alike, so in each meeting the server

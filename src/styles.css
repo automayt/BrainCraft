@@ -13659,6 +13659,12 @@ button.inbox-entry:focus-visible {
   font-size: 13px;
 }
 
+/* As a tab of the Admin window, which has its own edges and does the scrolling. */
+.voices-body.voices-within {
+  padding: 0;
+  overflow: visible;
+}
+
 .voices-body p {
   margin: 0;
   line-height: 1.5;
