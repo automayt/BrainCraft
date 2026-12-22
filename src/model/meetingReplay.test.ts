@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { applyOps } from '../api/ops'
 import { emptyBoard } from './board'
-import { type MeetingRecord, continuedRecord, emptySnapshot, readRecord, replayBoard, snapshot, snapshotAfter, stepBetween, stepsBy } from './meetingReplay'
+import { type MeetingRecord, cleanHeard, continuedRecord, emptySnapshot, readRecord, replayBoard, snapshot, snapshotAfter, stepBetween, stepsBy } from './meetingReplay'
 import { parseReview } from './meetingReview'
 import { fakeMeasure } from './test-helpers'
 
@@ -79,6 +79,11 @@ describe('a meeting’s replay', () => {
     expect(cleaned.steps[0].put).toEqual([])
     expect(cleaned.steps[0].gone).toEqual([5])
     expect(cleaned.steps[0].links).toEqual([])
+    expect('heard' in back).toBe(false)
+    // Where the server keeps its voices: short names only, each once.
+    expect(readRecord(JSON.stringify({ ...record, heard: ['abcDEF_123', 'abcDEF_123', '../voices', 7, 'x', 'second-one'] }))!.heard).toEqual(['abcDEF_123', 'second-one'])
+    expect('heard' in readRecord(JSON.stringify({ ...record, heard: 'abcDEF_123' }))!).toBe(false)
+    expect(cleanHeard(Array.from({ length: 60 }, (_, k) => `meeting-${k}`))).toHaveLength(40)
     expect(readRecord('not json')).toBeNull()
     expect(readRecord(JSON.stringify({ v: 2 }))).toBeNull()
     expect(readRecord(JSON.stringify({ ...record, steps: [{ at: 1 }] }))).toBeNull()
@@ -120,6 +125,11 @@ describe('a meeting that carried on', () => {
     expect(all.review).toBe(review)
     // Without picks of its own, the earlier ones stay.
     expect(continuedRecord({ ...record, picks: { collage: false, kanban: true, notes: true } }, { ...part, picks: undefined }).picks).toEqual({ collage: false, kanban: true, notes: true })
+    // Each time it was carried on, its voices were told apart in a conversation of their own: all are kept.
+    expect('heard' in all).toBe(false)
+    expect(continuedRecord({ ...record, heard: ['first-part'] }, { ...part, heard: ['second-part'] }).heard).toEqual(['first-part', 'second-part'])
+    expect(continuedRecord({ ...record, heard: ['first-part'] }, part).heard).toEqual(['first-part'])
+    expect(continuedRecord(record, { ...part, heard: ['second-part', 'second-part'] }).heard).toEqual(['second-part'])
     // Never shorter than it was, and nothing lands before where it stopped.
     const early = continuedRecord(record, { ...part, length: 1000, lines: [{ at: 10, text: 'Early' }], steps: [{ ...part.steps[0], at: 20 }], log: [{ at: 30, text: 'x' }] })
     expect(early.length).toBe(40_000)

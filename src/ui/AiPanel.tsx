@@ -716,9 +716,11 @@ export function AiPanel({ onClose, flow = false, onFlow }: { onClose: () => void
                 ? 'MeetingNotes framed; reviewing them against the whole transcript…'
                 : `MeetingNotes put in the frame “${name}”`,
         )
+        // Where the server keeps this meeting's voices: their samples, and the ones nobody named.
+        const heard = talk.takeMeetings()
         if (framed !== null) {
           const record: MeetingRecord = earlier
-            ? continuedRecord(earlier, { length, lines: said, steps, log: did, picks: chose, from: log.current.from })
+            ? continuedRecord(earlier, { length, lines: said, steps, log: did, picks: chose, from: log.current.from, heard })
             : {
                 v: 2,
                 title: name,
@@ -729,6 +731,7 @@ export function AiPanel({ onClose, flow = false, onFlow }: { onClose: () => void
                 steps,
                 log: did,
                 picks: chose,
+                ...(heard.length ? { heard } : {}),
               }
           // The record goes with the board (linked from the frame), then the review, in the background.
           void saveRecord(ws, editor, framed, record).then(() => {

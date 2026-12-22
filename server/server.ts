@@ -38,6 +38,7 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import { AiGate, AiProxy } from './aiProxy'
 import { Transcriber } from './transcribe'
 import { type Embedder, VoiceBook, Voices, loadEmbedder, voiceFile } from './speakers'
+import { sampleFolder } from './voiceSamples'
 import { CommandRunner, OpenAiProxy, programOf } from './aiProviders'
 import { agentsFromEnv } from './aiAgents'
 import { AccountBoards } from './accounts/boards'
@@ -423,7 +424,12 @@ const speakerModelName = () => {
     return basename(SPEAKER_MODEL)
   }
 }
-const voiceBook = embedder ? new VoiceBook({ ...voiceFile(VOICES_FILE, log, Date.now, speakerModelName()), model: speakerModelName() }) : null
+/**
+ * A few seconds of each voice from each meeting, to listen to when naming it (see voiceSamples.ts),
+ * kept in DATA/voice-samples unless BRAINCRAFT_SPEAKER_SAMPLES is off.
+ */
+const voiceSamples = embedder && !/^(0|off|no|false)$/i.test(process.env.BRAINCRAFT_SPEAKER_SAMPLES?.trim() ?? '') ? sampleFolder(join(DATA, 'voice-samples'), log) : null
+const voiceBook = embedder ? new VoiceBook({ ...voiceFile(VOICES_FILE, log, Date.now, speakerModelName()), model: speakerModelName(), samples: voiceSamples }) : null
 /**
  * Who said what: how alike is alike starts from BRAINCRAFT_SPEAKER_THRESHOLD, admins can change it
  * (Admin → Meetings), and it's fitted to each meeting's own sound unless BRAINCRAFT_SPEAKER_FIT is off.
@@ -432,6 +438,7 @@ const voices = new Voices({
   threshold: Number(process.env.BRAINCRAFT_SPEAKER_THRESHOLD) || undefined,
   fit: !/^(0|off|no|false)$/i.test(process.env.BRAINCRAFT_SPEAKER_FIT?.trim() ?? ''),
   book: voiceBook,
+  samples: voiceSamples,
   // Voices the assistant works out are remembered too, unless only named ones are wanted.
   remember: /^named$/i.test(process.env.BRAINCRAFT_SPEAKER_REMEMBER?.trim() ?? '') ? 'named' : 'all',
 })
@@ -444,11 +451,13 @@ const transcriber = TRANSCRIBE_URL
               embedder,
               voices,
               book: voiceBook,
+              samples: voiceSamples,
               who: (req) => accounts?.userOf(req)?.id ?? visitor(req),
-              // With accounts, changes carry a name, and only admins take the voices away as a file or delete for good.
+              // With accounts, changes carry a name, only admins take the voices away as a file or delete for
+              // good, and a sample from a meeting is for whoever ran it (and admins) to listen to.
               person: (req) => {
                 const u = accounts?.userOf(req)
-                return accounts ? { name: u?.name, admin: u?.role === 'admin' } : { admin: true }
+                return accounts ? { name: u?.name, id: u?.id, admin: u?.role === 'admin' } : { admin: true }
               },
             },
           }

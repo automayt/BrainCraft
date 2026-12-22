@@ -840,7 +840,9 @@ shares live exactly like a board.
   **Admin… → Voices**) looks
   after them across boards: rename, join two that are one person, take back
   a meeting where someone got the wrong name, or forget, with 30 days to
-  undo. On a call,
+  undo. A few seconds of each voice are kept to listen to, so a "Voice 4"
+  nobody named can be named by ear afterwards, from the list or from
+  **People** on the meeting's frame. On a call,
   **Hear the call too** takes the call's own sound as well: you and the call
   are two people from the first line, and what your speakers play isn't
   written down a second time as yours. Each thing is heard once: a line

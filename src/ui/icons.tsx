@@ -359,6 +359,19 @@ export const ChangesIcon = ({ size }: { size?: number }) => (
   </Small>
 )
 
+/** Play a sound, and stop it. */
+export const PlaySoundIcon = ({ size }: { size?: number }) => (
+  <Small size={size}>
+    <path d="M8 5.5v13l10-6.5z" fill="currentColor" />
+  </Small>
+)
+
+export const StopSoundIcon = ({ size }: { size?: number }) => (
+  <Small size={size}>
+    <rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" />
+  </Small>
+)
+
 /** A notice from whoever runs the server. */
 export const NoticeIcon = ({ size }: { size?: number }) => (
   <Small size={size}>

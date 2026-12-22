@@ -14,7 +14,7 @@ import { canHaveStatus, STATUSES, statusCounts } from '../model/status'
 import { describeTarget, peopleOn, sameTarget } from '../model/timeTracking'
 import { THEMES } from './theme'
 import type { Ui } from './uiContext'
-import { pickRecording } from './meetingFiles'
+import { meetingAtHand, pickRecording } from './meetingFiles'
 import { appName } from '../store/brand'
 
 export interface Command {
@@ -133,11 +133,25 @@ export function commands(editor: Editor, ui: Ui): Command[] {
           ...(editor.readOnly
             ? []
             : [{ id: 'meeting-continue', label: 'Continue this meeting', group: 'Board', aliases: 'continue resume carry on pick up again more meeting notes same frame second part', run: () => ui.continueMeeting(editor.single!.id) }]),
-          { id: 'meeting-people', label: 'People in this meeting…', group: 'Board', aliases: 'rename speaker voice who name correct fix person people meeting', run: () => ui.openMeetingPeople(editor.single!.id) },
         ]
       : []),
+    // The meeting at hand needn't be selected: the one the selection is in, or the board's latest.
+    ...(() => {
+      const frame = meetingAtHand(editor)
+      if (frame === null) return []
+      const picked = editor.single ? 'this' : editor.board.items.filter((i) => i.kind === 'frame' && i.meeting?.replay).length > 1 ? 'the latest' : 'this board’s'
+      return [
+        {
+          id: 'meeting-people',
+          label: `People and voices in ${picked} meeting…`,
+          group: 'Board',
+          aliases: 'rename speaker voice voices who name correct fix person people meeting listen sample hear unnamed tune',
+          run: () => ui.openMeetingPeople(frame),
+        },
+      ]
+    })(),
     ...(ui.openVoices
-      ? [{ id: 'voices', label: 'Remembered voices…', group: 'Board', aliases: 'voice voices speaker who said name rename forget join same person known recognise meeting notes profile', run: ui.openVoices }]
+      ? [{ id: 'voices', label: 'Remembered voices…', group: 'Board', aliases: 'voice voices speaker who said name rename forget join same person known recognise meeting notes profile sample listen hear unnamed', run: () => ui.openVoices?.() }]
       : []),
     { id: 'ai', label: 'Connect an AI assistant…', group: 'Board', aliases: 'mcp claude codex cursor llm agent pair', run: ui.openAi },
     { id: 'versions', label: 'Version history…', group: 'Board', aliases: 'restore backup undo older snapshot time', run: ui.openVersions },

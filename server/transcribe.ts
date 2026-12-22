@@ -5,7 +5,7 @@
  * hosted one.
  *
  *   POST /api/ai/transcribe?lang=en-US&voices=ID&people=3&phrase=17   body: the recording (audio/webm, audio/ogg, audio/mp4…)
- *   → { "text": "what was said", "voice": 2, "name": "Sam", "merged": [[3, 1]], "was": [["15", 2]] }
+ *   → { "text": "what was said", "voice": 2, "name": "Sam", "merged": [[3, 1]], "was": [["15", 2]], "meeting": "k3Xw…" }
  *
  * With a speaker-recognition model (speakers.ts) and `voices` naming the conversation, a WAV
  * recording also says which voice said it, as heard so far in that conversation; `people`, when
@@ -14,13 +14,21 @@
  * as a voice once they've been heard again, so their first phrase comes back with no voice; with
  * `phrase` (the app's own name for each phrase), "was" then says which earlier phrases that voice
  * had said, once it counts. "name" is who the voice
- * is, once it's been named, here or in an earlier meeting (VoiceBook remembers voices by name):
+ * is, once it's been named, here or in an earlier meeting (VoiceBook remembers voices by name).
+ * "meeting" is the short name the conversation's voices are remembered by: what a voice's meetings
+ * are listed by, and what the voices nobody named in it are kept under.
  *
  *   POST /api/ai/voices?voices=ID   {"voice": 2, "name": "Sam"}   names a voice, and remembers it
  *                                   (with "guess": true, as a name worked out from what was said:
  *                                   remembered too, as one nobody has checked, and never in place of
  *                                   a name a person gave)
- *   GET /api/ai/voices                                            the voices remembered ({voices, bin, changes}; see voiceBook.ts)
+ *   GET /api/ai/voices                                            the voices remembered, and those heard in meetings that nobody named
+ *                                                                 ({voices, bin, changes, unnamed}; see voiceBook.ts)
+ *   GET /api/ai/voices?clip=ID                                    a sample of a voice to listen to (a few seconds, as audio/wav):
+ *                                                                 the "sample" of a voice, of one of its meetings, or of an unnamed one.
+ *                                                                 With accounts, for whoever ran the meeting it's from, and admins
+ *   POST /api/ai/voices?unnamed=ID   {"name": "Sam"}              names a voice nobody named in its meeting: it's Sam's from then on
+ *   DELETE /api/ai/voices?unnamed=ID                              stops keeping one (a noise, or nobody worth a name)
  *   DELETE /api/ai/voices?name=Sam                                forgets one (it can be put back for a month)
  *   DELETE /api/ai/voices?name=Sam&meeting=ID                     takes back what one meeting taught of one
  *   PATCH /api/ai/voices?name=Sam   {"name": "Samira"}            corrects a remembered name (another voice's name joins the two)
@@ -50,7 +58,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { type Words, doubtful, isStock, saidBefore, settled, withoutLoops } from '../src/ai/heardOnce'
 import type { AiGate } from './aiProxy'
 import { type Embedder, type VoiceBook, type Voices, cleanName, selfAlike, wavSamples } from './speakers'
-import { BIN_DAYS } from './voiceBook'
+import { BIN_DAYS, HELD_DAYS, type SampleOwner } from './voiceBook'
+import { CLIP_ID, type SampleStore } from './voiceSamples'
 
 export interface TranscribeOptions {
   baseUrl: string
@@ -69,11 +78,14 @@ export interface TranscribeOptions {
     voices: Voices
     who: (req: IncomingMessage) => string
     book?: VoiceBook | null
+    /** Where a sample of each voice is kept, to listen to; without it there are none. */
+    samples?: SampleStore | null
     /**
      * Who's asking, when the server knows people by account: their name (written beside what they
-     * change), and whether they're an admin. Without it, whoever may use the assistant may do it all.
+     * change), their account (a sample from a meeting they ran is theirs to hear), and whether
+     * they're an admin. Without it, whoever may use the assistant may do it all.
      */
-    person?: (req: IncomingMessage) => { name?: string; admin: boolean }
+    person?: (req: IncomingMessage) => { name?: string; id?: string; admin: boolean }
   }
 }
 
@@ -279,6 +291,7 @@ export class Transcriber {
       ...(heard?.name ? { name: heard.name } : {}),
       ...(heard?.merged.length ? { merged: heard.merged } : {}),
       ...(heard?.placed.length ? { was: heard.placed } : {}),
+      ...(heard?.meeting ? { meeting: heard.meeting } : {}),
     })
   }
 
@@ -308,6 +321,19 @@ export class Transcriber {
     const q = (k: string) => url.searchParams.get(k) ?? ''
     const none = (name: string) => json(res, 404, { error: `No voice called “${name}” is remembered` })
     const admins = () => json(res, 403, { error: 'Only an admin of this server can do that' })
+    // A sample is a few seconds of a meeting: for whoever ran it, and for admins.
+    const mine = (owner: SampleOwner) => me.admin || (!!me.id && owner.byId === me.id)
+    const theirs = () => json(res, 403, { error: 'That’s from someone else’s meeting: whoever ran it can, and so can an admin' })
+    const gone = () => json(res, 404, { error: 'That voice isn’t kept any more: it was named, or a month went by' })
+    if (req.method === 'GET' && q('clip')) {
+      const owner = CLIP_ID.test(q('clip')) ? book?.sampleOwner(q('clip')) : null
+      if (!owner) return json(res, 404, { error: 'That sample isn’t kept any more' })
+      if (!mine(owner)) return theirs()
+      const wav = v.samples?.get(q('clip'))
+      if (!wav) return json(res, 404, { error: 'That sample isn’t kept any more' })
+      res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': wav.length, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' })
+      return res.end(wav)
+    }
     if (req.method === 'GET') {
       if (q('file')) {
         // The voices as a file: what people sound like, so it's an admin's to take away.
@@ -316,12 +342,28 @@ export class Transcriber {
         return res.end(JSON.stringify(book?.exported() ?? { braincraft: 'voices', version: 2, dims: null, voices: [] }))
       }
       const bars = v.voices.settings()
-      return json(res, 200, { voices: book?.list({ threshold: bars.threshold, same: bars.same, recall: bars.recall }) ?? [], bin: book?.binList() ?? [], changes: book?.changes() ?? [], binDays: BIN_DAYS, can: { files: me.admin, remove: me.admin } })
+      return json(res, 200, {
+        voices: book?.list({ threshold: bars.threshold, same: bars.same, recall: bars.recall }, mine) ?? [],
+        bin: book?.binList(mine) ?? [],
+        changes: book?.changes() ?? [],
+        // Voices nobody named are listed to whoever may listen to them: there's nothing else to tell them by.
+        unnamed: book?.heldList({ same: bars.same, recall: bars.recall }, mine, true) ?? [],
+        binDays: BIN_DAYS,
+        unnamedDays: HELD_DAYS,
+        can: { files: me.admin, remove: me.admin },
+      })
     }
     if (req.method === 'DELETE') {
       if (q('binned')) {
         if (!me.admin) return admins()
         return book?.purge(q('binned'), me.name) ? json(res, 200, { deleted: q('binned') }) : json(res, 404, { error: 'That’s no longer there to delete' })
+      }
+      if (q('unnamed')) {
+        const held = book?.heldBy(q('unnamed'))
+        if (!held) return gone()
+        if (!mine(held)) return theirs()
+        book?.dropHeld(q('unnamed'))
+        return json(res, 200, { dropped: q('unnamed') })
       }
       const name = cleanName(q('name'))
       if (!name) return json(res, 400, { error: 'Say which voice to forget (?name=)' })
@@ -355,6 +397,24 @@ export class Transcriber {
       // Something forgotten, joined or taken back, put back as it was.
       const name = book?.restore(q('back'), me.name)
       return name ? json(res, 200, { back: name }) : json(res, 404, { error: 'That’s no longer there to put back' })
+    }
+    if (req.method === 'POST' && q('unnamed')) {
+      // A voice nobody named in its meeting, named now: what was heard of it there is that person's.
+      const held = book?.heldBy(q('unnamed'))
+      if (!book || !held) return gone()
+      if (!mine(held)) return theirs()
+      let name = ''
+      try {
+        const body = JSON.parse((await readRaw(req, 2048)).toString('utf8') || '{}') as { name?: unknown }
+        name = typeof body.name === 'string' ? cleanName(body.name) : ''
+      } catch {
+        name = ''
+      }
+      if (!name || /^voice \d+$/i.test(name)) return json(res, 400, { error: 'Send {"name": "Sam"}' })
+      // A meeting still going (or not long over) knows the voice by its new name too.
+      if (v.voices.nameIn(held.meeting, held.n, name)) return json(res, 200, { named: book.nameNow(name) })
+      const now = book.nameHeld(q('unnamed'), name, me.name)
+      return now ? json(res, 200, { named: now }) : json(res, 400, { error: `That voice can’t be ${name}’s: theirs was made with another speaker model` })
     }
     if (req.method === 'POST' && q('file')) {
       if (!me.admin) return admins()
@@ -393,7 +453,7 @@ export class Transcriber {
   }
 
   /** Which voice said a recording, in the conversation the app named (null when it can't tell), and voices since found to be one. */
-  private voiceOf(req: IncomingMessage, url: URL, audio: Buffer): { voice: number | null; name: string | null; merged: [number, number][]; placed: [string, number][] } | null {
+  private voiceOf(req: IncomingMessage, url: URL, audio: Buffer): { voice: number | null; name: string | null; merged: [number, number][]; placed: [string, number][]; meeting: string | null } | null {
     const v = this.o.voices
     const talk = url.searchParams.get('voices')
     if (!v || !talk || !/^[\w-]{6,40}$/.test(talk)) return null
@@ -405,8 +465,9 @@ export class Transcriber {
     try {
       const print = v.embedder.embed(sound.samples, sound.rate)
       // How alike the phrase is to itself, when it's long enough: what how alike is alike is fitted to.
-      const voice = print ? v.voices.place(conversation, print, sound.samples.length / sound.rate, people, phrase, selfAlike(v.embedder, sound.samples, sound.rate), v.person?.(req).name) : null
-      return { voice, name: voice ? v.voices.nameOf(conversation, voice) : null, merged: v.voices.merged(conversation), placed: v.voices.placed(conversation) }
+      const me = v.person?.(req)
+      const voice = print ? v.voices.place(conversation, print, sound.samples.length / sound.rate, people, phrase, selfAlike(v.embedder, sound.samples, sound.rate), me?.name, { ...(me?.id ? { byId: me.id } : {}), sound }) : null
+      return { voice, name: voice ? v.voices.nameOf(conversation, voice) : null, merged: v.voices.merged(conversation), placed: v.voices.placed(conversation), meeting: v.voices.sourceOf(conversation) }
     } catch {
       return null
     }

@@ -656,6 +656,12 @@ each person's ideas down as theirs.
   time they're heard. Naming a voice again with another name takes back what
   was taught to the old one. The assistant's settings list the voices the
   server knows, each with **Forget**.
+- **A few seconds of each voice are kept to listen to.** For every voice
+  that counts in a meeting, the server keeps one short sample (up to six
+  seconds: its clearest stretch), so a name can be put to it afterwards by
+  ear. A voice nobody named ("Voice 4", or a name the assistant worked out
+  that the server didn't take for the person it remembers) waits 30 days
+  from when it was last heard, with its sample, to be named.
 - The assistant gets each line with who said it ("[Sam] let's move it to
   May"), and puts the person on the idea, shown as the people an idea is
   assigned to. It goes by who said the line.
@@ -685,14 +691,36 @@ each person's ideas down as theirs.
     **It's right** to say so.
   - To remember only voices people name, set
     `BRAINCRAFT_SPEAKER_REMEMBER=named` on the server.
-- **One correction, everywhere.** **People** on a meeting's frame (or Ctrl K
-  → People in this meeting) lists who spoke; renaming one changes the name
-  on everything in the frame, in the transcript and in the meeting's record,
-  and a voice the server remembers is known by the new name from then on.
-  When one person was heard as two there, pick who they are under **Same
-  person as** (or give one the other's name): everything either said is
-  theirs, and the speaker timeline and mind map are made again with one of
-  them, not two.
+- **A board's voices: People.** **People** on a meeting's frame (or Ctrl K
+  → People and voices in this meeting; with nothing selected, the board's
+  latest meeting) lists every voice of that meeting, named or not:
+  - Each has **▶** to hear how they sounded there, how many things they
+    said with one of them quoted, and what the server knows: it knows the
+    voice, it hasn't been named yet, or the name was worked out and not
+    checked.
+  - Renaming one changes the name on everything in the frame, in the
+    transcript and in the meeting's record, and a voice the server remembers
+    is known by the new name from then on.
+  - **Naming a "Voice 4" here teaches the server too**: that voice is known
+    by the name in every meeting after, as if it had been named while the
+    meeting was going. When it sounds like someone remembered, **It's Sam**
+    says so in one press; **It's right** confirms a worked-out name.
+  - When one person was heard as two there, pick who they are under **Same
+    person as** (or give one the other's name): everything either said is
+    theirs, and the speaker timeline and mind map are made again with one
+    of them, not two.
+  - **Remembered voices…** underneath opens the full list showing only this
+    meeting's voices; opened from Ctrl K on a board with meetings, it offers
+    **Show only those** heard on the board.
+  - Naming a waiting voice in **Remembered voices** puts the name on the
+    open board's meeting too, when that's where it was heard. Named from
+    another board (or from **Admin… → Voices**), the meeting still says
+    "Voice 4": People then shows **named Sam since** beside it, with
+    **It's Sam** to bring the notes up to date.
+  - A sample is part of a meeting's sound, so only whoever ran the meeting
+    (and admins) can play it or see the voices nobody named in it. A meeting
+    recorded before samples were kept has none: its names can still be
+    corrected, and naming a "Voice 4" there changes the board only.
 - **Remembered voices** (Ctrl K → Remembered voices, or the assistant's
   settings, or the link under People; for admins it is also
   **Admin… → Voices**, beside **Meetings**, where how alike two voices must
@@ -703,6 +731,14 @@ each person's ideas down as theirs.
     when last. **Meetings** lists them: when, whose meeting (with accounts),
     and whether the voice was named there, worked out there or known from
     before.
+  - **▶** beside a voice plays its latest sample, and each meeting under
+    **Meetings** has its own, so the one that sounds like somebody else is
+    found by ear before it's taken back.
+  - **Heard in meetings, not named yet** lists the voices waiting for a
+    name, each with its sample, whose meeting it was, and who it sounds
+    like. **Name…** remembers it (an existing name adds it to that person's
+    voice, as one more of their meetings), **It's Sam** when it sounds like
+    someone, and **Nobody** stops keeping a noise or a passer-by.
   - **Take back** removes what one meeting taught and keeps the rest. That's
     the cure when someone else was given a person's name in one meeting: the
     two sounds together are like neither, and the person stops being known.
@@ -729,6 +765,11 @@ each person's ideas down as theirs.
   - A meeting still going keeps up: a voice renamed here is that name in
     it, and one forgotten here isn't remembered again just because the
     meeting goes on hearing it.
+  - Samples are files beside the voices file (`voice-samples/` in the data
+    folder), deleted with what they belong to: when a voice is deleted for
+    good, when the 30 days run out, or when a better sample of the same
+    meeting replaces one. A saved copy of the voices doesn't carry them.
+    `BRAINCRAFT_SPEAKER_SAMPLES=off` keeps none.
 - Talking on your own, nothing changes: one voice is just you.
 - It needs to hear everyone: a laptop in a meeting room, or a call on the
   computer's speakers. With headphones on a call, use **Hear the call too**,

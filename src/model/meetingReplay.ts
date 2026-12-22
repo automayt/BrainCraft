@@ -42,7 +42,16 @@ export interface MeetingRecord {
   review?: Review
   /** What was chosen to keep. */
   picks?: { collage: boolean; kanban: boolean; notes: boolean; timeline?: boolean }
+  /**
+   * The server's short names for the conversations its voices were told apart in (one for each
+   * time the meeting was carried on): what the server keeps their samples, and the ones nobody
+   * named, under. They say nothing of who was in it or where.
+   */
+  heard?: string[]
 }
+
+/** The server's short names for conversations, out of some saved data: the ones that are names, each once. */
+export const cleanHeard = (x: unknown): string[] => (Array.isArray(x) ? [...new Set(x.filter((s): s is string => typeof s === 'string' && /^[\w-]{4,24}$/.test(s)))].slice(-40) : [])
 
 export type RecordLine = Omit<MeetingLine, 'voice'> & { who?: string }
 
@@ -126,6 +135,8 @@ export interface MeetingPart {
   picks?: MeetingRecord['picks']
   /** What the meeting's own objects were when it carried on (they'd been reviewed, and maybe changed by hand, since its record ended). */
   from: Snapshot
+  /** The server's short names for the conversations this part's voices were told apart in. */
+  heard?: readonly string[]
 }
 
 /**
@@ -144,6 +155,7 @@ export function continuedRecord(old: MeetingRecord, part: MeetingPart): MeetingR
     steps: [...old.steps, ...(bridge ? [bridge] : []), ...after(part.steps)],
     log: [...(old.log ?? []), ...after(part.log)],
     ...(part.picks ? { picks: part.picks } : {}),
+    ...(cleanHeard([...(old.heard ?? []), ...(part.heard ?? [])]).length ? { heard: cleanHeard([...(old.heard ?? []), ...(part.heard ?? [])]) } : {}),
   }
 }
 
@@ -189,6 +201,7 @@ export function readRecord(text: string): MeetingRecord | null {
       ...(log ? { log } : {}),
       ...(review ? { review } : {}),
       ...(picks ? { picks } : {}),
+      ...(cleanHeard(r.heard).length ? { heard: cleanHeard(r.heard) } : {}),
     }
   } catch {
     return null

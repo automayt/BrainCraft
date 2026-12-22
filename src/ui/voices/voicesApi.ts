@@ -17,6 +17,10 @@ export interface VoiceMeeting {
   fits?: number
   /** So unlike the rest that it was likely someone else, given this name there. */
   odd?: boolean
+  /** A few seconds of the voice as it sounded there, to listen to: what to ask the server for it by. */
+  sample?: string
+  /** The numbers of the meeting's voices that were this person there ("Voice 4" is 4). */
+  voices?: number[]
 }
 
 export interface KnownVoice {
@@ -31,6 +35,27 @@ export interface KnownVoice {
   meetings: VoiceMeeting[]
   /** Other remembered voices this one sounds like. */
   alike?: { name: string; score: number; same: boolean }[]
+  /** Its latest sample, to listen to. */
+  sample?: string
+}
+
+/** A voice heard in a meeting that nobody has named: kept a while, to be listened to and named. */
+export interface UnnamedVoice {
+  id: string
+  /** The server's short name for the meeting, and the voice's number in it. */
+  meeting: string
+  n: number
+  /** What the meeting called it: "Voice 4", or a name the server didn't take for anyone it remembers. */
+  called: string
+  heard: number
+  first: number
+  at: number
+  by?: string
+  sample?: string
+  /** The remembered voice it sounds most like; `same`: alike enough to be them. */
+  like?: { name: string; score: number; same: boolean }
+  /** When it's no longer kept. */
+  until: number
 }
 
 export interface BinnedVoice {
@@ -42,6 +67,7 @@ export interface BinnedVoice {
   heard: number
   of?: string
   until: number
+  sample?: string
 }
 
 export interface VoiceChange {
@@ -56,13 +82,19 @@ export interface VoicesState {
   voices: KnownVoice[]
   bin: BinnedVoice[]
   changes: VoiceChange[]
+  /** Voices heard in meetings that nobody named, the latest first (those the one asking may listen to). */
+  unnamed: UnnamedVoice[]
   binDays: number
+  /** How long a voice nobody named is kept. */
+  unnamedDays: number
   can: { files: boolean; remove: boolean }
 }
 
 const num = (x: unknown, or = 0) => (typeof x === 'number' && Number.isFinite(x) ? x : or)
 const text = (x: unknown) => (typeof x === 'string' ? x : '')
 const list = (x: unknown): Record<string, unknown>[] => (Array.isArray(x) ? x.filter((y): y is Record<string, unknown> => !!y && typeof y === 'object') : [])
+/** A sample's name, when it is one. */
+const sampleOf = (x: unknown) => (typeof x === 'string' && /^[\w-]{8,32}$/.test(x) ? { sample: x } : {})
 
 /** What a server answered, made safe to show: anything missing or odd is left out. */
 export function stateFrom(raw: unknown): VoicesState {
@@ -93,16 +125,38 @@ export function stateFrom(raw: unknown): VoicesState {
             ...(text(m.by) ? { by: text(m.by) } : {}),
             ...(typeof m.fits === 'number' && Number.isFinite(m.fits) ? { fits: m.fits } : {}),
             ...(m.odd === true ? { odd: true } : {}),
+            ...sampleOf(m.sample),
+            ...(Array.isArray(m.voices) && m.voices.some((n) => Number.isInteger(n) && n > 0) ? { voices: m.voices.filter((n): n is number => Number.isInteger(n) && n > 0) } : {}),
           })),
         ...(alikeOf(v.alike).length ? { alike: alikeOf(v.alike) } : {}),
+        ...sampleOf(v.sample),
       })),
     bin: list(o.bin)
       .filter((b) => text(b.id) && text(b.name))
-      .map((b) => ({ id: text(b.id), kind: b.kind === 'joined' || b.kind === 'part' ? b.kind : ('forgot' as const), at: num(b.at), ...(text(b.by) ? { by: text(b.by) } : {}), name: text(b.name), heard: num(b.heard), ...(text(b.of) ? { of: text(b.of) } : {}), until: num(b.until) })),
+      .map((b) => ({ id: text(b.id), kind: b.kind === 'joined' || b.kind === 'part' ? b.kind : ('forgot' as const), at: num(b.at), ...(text(b.by) ? { by: text(b.by) } : {}), name: text(b.name), heard: num(b.heard), ...(text(b.of) ? { of: text(b.of) } : {}), until: num(b.until), ...sampleOf(b.sample) })),
     changes: list(o.changes)
       .filter((c) => text(c.name) && text(c.did))
       .map((c) => ({ at: num(c.at), ...(text(c.by) ? { by: text(c.by) } : {}), did: text(c.did), name: text(c.name), ...(text(c.to) ? { to: text(c.to) } : {}) })),
+    unnamed: list(o.unnamed)
+      .filter((u) => text(u.id) && text(u.meeting) && Number.isInteger(u.n) && (u.n as number) > 0)
+      .map((u) => {
+        const like = (u.like && typeof u.like === 'object' ? u.like : {}) as Record<string, unknown>
+        return {
+          id: text(u.id),
+          meeting: text(u.meeting),
+          n: u.n as number,
+          called: text(u.called) || `Voice ${u.n as number}`,
+          heard: num(u.heard),
+          first: num(u.first, num(u.at)),
+          at: num(u.at),
+          ...(text(u.by) ? { by: text(u.by) } : {}),
+          ...sampleOf(u.sample),
+          ...(text(like.name) ? { like: { name: text(like.name), score: num(like.score), same: like.same === true } } : {}),
+          until: num(u.until),
+        }
+      }),
     binDays: num(o.binDays, 30),
+    unnamedDays: num(o.unnamedDays, 30),
     can: { files: can.files === true, remove: can.remove === true },
   }
 }
@@ -122,6 +176,12 @@ export interface VoicesApi {
   /** The voices as a file. */
   file(): Promise<Blob>
   bringIn(file: Blob): Promise<{ added: string[]; known: string[]; unfit: string[] }>
+  /** A sample of a voice, as sound to play. */
+  sample(id: string): Promise<Blob>
+  /** Names a voice nobody named in its meeting; the name it has now. */
+  nameUnnamed(id: string, name: string): Promise<string>
+  /** Stops keeping one. */
+  dropUnnamed(id: string): Promise<void>
 }
 
 export function voicesApi(server: string, password?: string, fetcher: typeof fetch = (...a) => fetch(...a)): VoicesApi {
@@ -161,6 +221,13 @@ export function voicesApi(server: string, password?: string, fetcher: typeof fet
       const names = (x: unknown) => (Array.isArray(x) ? x.filter((n): n is string => typeof n === 'string') : [])
       return { added: names(out.added), known: names(out.known), unfit: names(out.unfit) }
     },
+    sample: async (id) => {
+      const r = await ask('GET', `?clip=${q(id)}`)
+      if (!r.ok) throw new Error(text(((await r.json().catch(() => ({}))) as Record<string, unknown>).error) || `The server answered ${r.status}`)
+      return r.blob()
+    },
+    nameUnnamed: async (id, name) => text((await json('POST', `?unnamed=${q(id)}`, { name })).named) || name,
+    dropUnnamed: async (id) => void (await json('DELETE', `?unnamed=${q(id)}`)),
   }
 }
 
@@ -192,6 +259,79 @@ export function shown(voices: readonly KnownVoice[], o: { find?: string; sort?: 
   if (o.sort === 'recent') return out.sort((a, b) => b.updated - a.updated || byName(a, b))
   if (o.sort === 'heard') return out.sort((a, b) => b.heard - a.heard || byName(a, b))
   return out.sort(byName)
+}
+
+/** A voice a meeting gave no name: "Voice 4" (the same test the meeting's own code uses). */
+export const numbered = (name: string) => /^Voice \d+$/i.test(name.trim())
+
+/** A voice nobody named: where and when it was heard, in a sentence. */
+export function unnamedLine(u: UnnamedVoice, o?: { locale?: string; timeZone?: string }): string {
+  const where = u.by ? `${possessive(u.by)} meeting` : 'a meeting'
+  return `Heard ${count(u.heard, 'time')} in ${where} on ${moment(u.first, o)}. Kept until ${day(u.until, o)}.`
+}
+
+/** Who a voice nobody named sounds like, in a sentence; empty when it's like nobody remembered. */
+export function likeLine(u: UnnamedVoice): string {
+  if (!u.like) return numbered(u.called) ? '' : `The assistant worked out “${u.called}” from what was said, and nobody has checked it.`
+  const called = numbered(u.called) ? '' : u.called.toLowerCase() === u.like.name.toLowerCase() ? '' : ` The assistant worked out “${u.called}” from what was said.`
+  if (u.like.same) return `Sounds like ${u.like.name}.${called}`
+  return `Sounds a little like ${u.like.name}, but not enough to be taken for them.${called}`
+}
+
+/** What the server knows of one person in a meeting, as the board names them. */
+export interface PersonVoice {
+  /**
+   * The remembered voice by their name, when there is one. For a voice the board has only a number
+   * for: the voice it has been named since, somewhere other than on this board.
+   */
+  known?: KnownVoice
+  /** That voice as it was heard in this meeting, when it was. */
+  here?: VoiceMeeting
+  /** One of this meeting's voices that nobody named (or that the server didn't take for the remembered one of that name). */
+  unnamed?: UnnamedVoice
+  /** What to listen to: how they sounded in this meeting, or else how the remembered voice sounds. */
+  sample?: string
+  /** The sample is from another meeting: the remembered voice's, not this meeting's. */
+  elsewhere?: boolean
+}
+
+/**
+ * Whose voice a person in a meeting is to the server. `meetings`: the server's short names for the
+ * conversations the meeting was heard in (one for each time it was carried on).
+ */
+export function voiceOfPerson(state: Pick<VoicesState, 'voices' | 'unnamed'>, meetings: readonly string[], person: string): PersonVoice {
+  const name = person.trim().toLowerCase()
+  const unnamed = state.unnamed.find((u) => meetings.includes(u.meeting) && u.called.toLowerCase() === name)
+  // "Voice 4" is nobody's name: it's whoever that numbered voice of this meeting has been named since.
+  const n = numbered(person) ? Number(/\d+/.exec(person)![0]) : 0
+  const was = (m: VoiceMeeting) => meetings.includes(m.id) && !!m.voices?.includes(n)
+  const known = n ? (unnamed ? undefined : state.voices.find((v) => v.meetings.some(was))) : state.voices.find((v) => v.name.toLowerCase() === name)
+  const here = n ? known?.meetings.find(was) : known?.meetings.find((m) => meetings.includes(m.id))
+  const sample = unnamed?.sample ?? here?.sample ?? known?.sample
+  return {
+    ...(known ? { known } : {}),
+    ...(here ? { here } : {}),
+    ...(unnamed ? { unnamed } : {}),
+    ...(sample ? { sample } : {}),
+    ...(sample && !unnamed?.sample && !here?.sample ? { elsewhere: true } : {}),
+  }
+}
+
+/**
+ * What the server knows of someone in a meeting, in a sentence; empty when it knows nothing worth
+ * saying. `kept`: the meeting's record says where the server keeps its voices.
+ */
+export function personLine(person: string, v: PersonVoice, o: { kept: boolean; locale?: string; timeZone?: string }): string {
+  if (v.unnamed) {
+    if (numbered(person)) return ['Not known to the server yet: once named here, they’re known in every meeting after.', likeLine(v.unnamed)].filter(Boolean).join(' ')
+    const like = v.unnamed.like
+    const sounds = !like ? '' : like.same ? ` It sounds like ${like.name}.` : ` It sounds a little like ${like.name}, but not enough to be taken for them.`
+    return `The server hasn’t taken this voice for ${v.known ? `the ${v.known.name} it remembers` : person}: the name was worked out from what was said.${sounds}`
+  }
+  if (v.known && numbered(person)) return `The server knows this voice as ${v.known.name}: it was named in Remembered voices, and this meeting’s notes still say ${person.trim()}.`
+  if (v.known && v.here) return `The server knows this voice. ${heardLine(v.known, o)}`
+  if (v.known) return `The server remembers a voice called ${v.known.name}${o.kept ? ', though not from this meeting' : ''}.`
+  return ''
 }
 
 /** What wants looking at among them, in a sentence; empty when nothing does. */

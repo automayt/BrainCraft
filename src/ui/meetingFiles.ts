@@ -12,6 +12,7 @@ import { askOnce } from '../ai/once'
 import { clipped, saysTooLong } from '../ai/thread'
 import { getFile } from '../model/files'
 import { ALL_PICKS, type MeetingPicks, clock, howLong, joinFragments, transcriptText, unnamedVoice } from '../model/meeting'
+import { voicesApi } from './voices/voicesApi'
 import { type MeetingRecord, readRecord } from '../model/meetingReplay'
 import { type Detail, DETAILS, type Idea, MAIN_MOST, type Review, cameBack, correctSpeakers, digestOf, fewNotes, firstDetail, firstMapDetail, mapApart, mapNotes, groupNotes, mainBranches, mergeParts, noReview, notesFrom, withoutSharedHead, parseReview, partsOf, peopleOf, renameInReview, reviewFrom, thinReview, unfinished, withoutExamples } from '../model/meetingReview'
 import type { Id } from '../model/types'
@@ -103,6 +104,17 @@ export function meetingFrameOf(editor: Editor, id: Id): Id | null {
   const frames = editor.board.items.filter((f) => f.kind === 'frame' && f.meeting?.replay && cx >= f.x && cx <= f.x + f.w && cy >= f.y && cy <= f.y + f.h)
   frames.sort((a, z) => a.w * a.h - z.w * z.h)
   return frames[0]?.id ?? null
+}
+
+/**
+ * The meeting at hand: the selected meeting's frame, the meeting the selection is in, or else the
+ * one on the board whose record was written last. Null when the board has no meeting.
+ */
+export function meetingAtHand(editor: Editor): Id | null {
+  const within = editor.single ? meetingFrameOf(editor, editor.single.id) : null
+  if (within !== null) return within
+  const frames = editor.board.items.filter((i) => i.kind === 'frame' && i.meeting?.replay)
+  return frames.map((f) => ({ id: f.id, at: replayFileOf(editor, f.id)?.at ?? 0 })).sort((a, z) => z.at - a.at)[0]?.id ?? null
 }
 
 /** The transcript as the review reads it: when, who (as far as was known), what. `part`: only these of its lines. */
@@ -366,10 +378,56 @@ export async function showDetail(ws: Workspace, editor: Editor, frame: Id, detai
 export async function meetingPeople(ws: Workspace, editor: Editor, frame: Id): Promise<string[] | string> {
   const record = await recordOf(ws, editor, frame)
   if (typeof record === 'string') return record
-  const all = new Set<string>()
-  for (const l of record.lines) if (l.who) all.add(l.who)
-  for (const i of record.review?.ideas ?? []) if (i.who) all.add(i.who)
-  return [...all]
+  return peopleIn(record).map((p) => p.name)
+}
+
+/** Someone who spoke in a meeting: how much they said, and something they said to know them by. */
+export interface MeetingPerson {
+  name: string
+  /** How many things they said. */
+  lines: number
+  /** One of them: long enough to tell who's talking, short enough to read at a glance. */
+  said?: string
+}
+
+/** Everyone who spoke in a meeting, in the order they were first heard. */
+export function peopleIn(record: Pick<MeetingRecord, 'lines' | 'review'>): MeetingPerson[] {
+  const all = new Map<string, MeetingPerson & { words: number }>()
+  for (const l of record.lines) {
+    if (!l.who) continue
+    const p = all.get(l.who) ?? { name: l.who, lines: 0, words: 0 }
+    p.lines++
+    // The first thing of a sentence's length they said clearly says most of who they are.
+    const words = l.unclear ? 0 : l.text.trim().split(/\s+/).length
+    if (p.words < 8 && words > p.words) {
+      p.words = words
+      p.said = l.text.trim().length > 160 ? `${l.text.trim().slice(0, 157).trimEnd()}…` : l.text.trim()
+    }
+    all.set(l.who, p)
+  }
+  for (const i of record.review?.ideas ?? []) if (i.who && !all.has(i.who)) all.set(i.who, { name: i.who, lines: 0, words: 0 })
+  return [...all.values()].map(({ name, lines, said }) => ({ name, lines, ...(said ? { said } : {}) }))
+}
+
+/**
+ * The meeting on this board that the server knows by `meeting` (its short name for a conversation)
+ * and that has someone called `person` in it: its frame, or null.
+ */
+export async function meetingWith(ws: Workspace, editor: Editor, meeting: string, person: string): Promise<Id | null> {
+  for (const f of editor.board.items) {
+    if (f.kind !== 'frame' || !f.meeting?.replay) continue
+    const record = await recordOf(ws, editor, f.id).catch(() => null)
+    if (!record || typeof record === 'string' || !record.heard?.includes(meeting)) continue
+    if (peopleIn(record).some((p) => p.name.toLowerCase() === person.trim().toLowerCase())) return f.id
+  }
+  return null
+}
+
+/** The server's short names for every meeting on the board whose voices it told apart. */
+export async function boardMeetings(ws: Workspace, editor: Editor): Promise<string[]> {
+  const frames = editor.board.items.filter((i) => i.kind === 'frame' && i.meeting?.replay)
+  const records = await Promise.all(frames.map((f) => recordOf(ws, editor, f.id).catch(() => null)))
+  return [...new Set(records.flatMap((r) => (r && typeof r !== 'string' ? (r.heard ?? []) : [])))]
 }
 
 /**
@@ -377,8 +435,12 @@ export async function meetingPeople(ws: Workspace, editor: Editor, frame: Id): P
  * record (transcript and review), and in the voices the server remembers. A name someone else in
  * the meeting already has makes the two one person (one person heard as two voices): everything
  * either said is theirs, and the speaker timeline and mind map are made again with one of them.
+ *
+ * `unnamed`: the person is one of the meeting's voices the server keeps without a name (what it
+ * knows them by): named now, their voice is that person's from then on, in every meeting.
+ * `local`: the server knows already (it's where the name came from), so only the board is put right.
  */
-export async function renamePerson(ws: Workspace, editor: Editor, frame: Id, from: string, to: string, password?: string) {
+export async function renamePerson(ws: Workspace, editor: Editor, frame: Id, from: string, to: string, o: { password?: string; unnamed?: string; local?: boolean } = {}) {
   const name = to.replace(/[[\]\n]+/g, ' ').trim().slice(0, 40)
   if (!name || name === from) return
   editor.renameInMeeting(frame, from, name)
@@ -410,14 +472,13 @@ export async function renamePerson(ws: Workspace, editor: Editor, frame: Id, fro
       })
     }
   }
-  // A voice the server remembers by the old name is known by the new one from now on.
-  if (ws.server && !unnamedVoice(from))
-    void fetch(new URL(`api/ai/voices?name=${encodeURIComponent(from)}`, ws.server.endsWith('/') ? ws.server : `${ws.server}/`), {
-      method: 'PATCH',
-      body: JSON.stringify({ name }),
-      credentials: 'include',
-      headers: { 'content-type': 'application/json', 'x-braincraft': '1', ...(password ? { 'x-braincraft-ai-password': password } : {}) },
-    }).catch(() => {})
+  if (ws.server && !o.local && !unnamedVoice(name)) {
+    const voices = voicesApi(ws.server, o.password)
+    // A voice the server kept without a name is that person's from now on; one it remembers by the
+    // old name is known by the new one. (Never both: kept without a name, it isn't the one remembered.)
+    if (o.unnamed) await voices.nameUnnamed(o.unnamed, name).catch(() => {})
+    else if (!unnamedVoice(from)) await voices.rename(from, name).catch(() => {})
+  }
   editor.setStatus(joined ? `“${from}” and “${name}” are one person everywhere in this meeting` : `“${from}” is “${name}” everywhere in this meeting`)
 }
 

@@ -61,8 +61,12 @@ export interface Ui {
   continueMeeting: (frame: number) => void
   /** Who was in a meeting, to correct a name everywhere in it. */
   openMeetingPeople: (frame: number) => void
-  /** The voices the server remembers by name, to look after them. Only where there's a server to remember them. */
-  openVoices?: () => void
+  /**
+   * The voices the server remembers by name, to look after them. Only where there's a server to
+   * remember them. `meetings`: opened from one meeting (the server's short names for it), whose
+   * voices are shown first.
+   */
+  openVoices?: (meetings?: readonly string[]) => void
   /** The recorded runs of the flowchart containing `id`. */
   openRuns: (id: number) => void
   /** The link to AI assistants through the MCP server. */

@@ -5,22 +5,53 @@
  * are one person joined, one meeting's mistake taken back, a voice forgotten. Whatever goes can be
  * put back for a month.
  *
+ * Each voice has a sample to listen to (a few seconds from each meeting it was heard in), and the
+ * voices heard in meetings that nobody named are listed too, each with its sample, to be named.
+ *
  * It is a window of its own (Ctrl K, the assistant's settings, a meeting's People), and the same
- * thing is a tab of the Admin window, beside the settings for how voices are told apart.
+ * thing is a tab of the Admin window, beside the settings for how voices are told apart. Opened
+ * from a board, it can show only the voices heard in that board's meetings.
  */
 
 import { type FormEvent, type KeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { loadSettings } from '../../ai/settings'
+import { boardMeetings, meetingWith, renamePerson } from '../meetingFiles'
 import { useDialog } from '../useDialog'
+import { useEditor } from '../useEditor'
 import { useEscape } from '../useEscape'
 import { useWorkspace } from '../useWorkspace'
-import { type BinnedVoice, type KnownVoice, type VoiceSort, type VoicesState, binLine, broughtInLine, changeLine, heardLine, lookLine, looksOf, meetingLine, moment, shown, voicesApi } from './voicesApi'
+import { PlaySample, useSamples } from './samples'
+import { type BinnedVoice, type KnownVoice, type UnnamedVoice, type VoiceSort, type VoicesState, binLine, broughtInLine, changeLine, heardLine, likeLine, lookLine, looksOf, meetingLine, moment, numbered, shown, unnamedLine, voicesApi } from './voicesApi'
 
-type Act = { id: string; what: 'rename'; draft: string } | { id: string; what: 'join'; into: string } | { id: string; what: 'meetings' }
+type Act = { id: string; what: 'rename'; draft: string } | { id: string; what: 'join'; into: string } | { id: string; what: 'meetings' } | { id: string; what: 'name'; draft: string }
 
-export function VoicesDialog({ onClose }: { onClose: () => void }) {
+/** Some meetings to show only the voices of: the server's short names for them, and where that is to the person looking. */
+export interface VoiceScope {
+  meetings: readonly string[]
+  /** "on this board", "in this meeting". */
+  where: string
+  /** Shown that way to begin with. */
+  on?: boolean
+}
+
+/**
+ * The window. `meetings`: opened from one meeting, whose voices are shown first (the server's
+ * short names for it); otherwise the voices of all this board's meetings can be picked out.
+ */
+export function VoicesDialog({ onClose, meetings }: { onClose: () => void; meetings?: readonly string[] }) {
   const ref = useRef<HTMLDivElement>(null)
   useDialog(ref)
+  const ws = useWorkspace()
+  const editor = useEditor()
+  const [board, setBoard] = useState<readonly string[]>([])
+  useEffect(() => {
+    let stale = false
+    if (!meetings) void boardMeetings(ws, editor).then((m) => !stale && setBoard(m))
+    return () => {
+      stale = true
+    }
+  }, [ws, editor, meetings])
+  const scope = useMemo<VoiceScope | undefined>(() => (meetings?.length ? { meetings, where: 'in this meeting', on: true } : board.length ? { meetings: board, where: 'on this board' } : undefined), [meetings, board])
   return (
     <div className="modal-backdrop no-canvas" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={ref} className="modal voices-dialog" role="dialog" aria-modal="true" aria-label="Remembered voices">
@@ -30,7 +61,7 @@ export function VoicesDialog({ onClose }: { onClose: () => void }) {
             ×
           </button>
         </header>
-        <VoicesPanel onClose={onClose} />
+        <VoicesPanel onClose={onClose} scope={scope} />
       </div>
     </div>
   )
@@ -40,11 +71,15 @@ export function VoicesDialog({ onClose }: { onClose: () => void }) {
  * The voices and what can be done about them: the window's whole body. With `onClose` it is a
  * window's (Escape leaves what's being typed first, and the window after); without, it sits in
  * another window, which Escape closes only when nothing here is being typed. `more` goes under
- * the opening words.
+ * the opening words. `scope`: some meetings whose voices can be shown on their own.
  */
-export function VoicesPanel({ onClose, more }: { onClose?: () => void; more?: ReactNode }) {
+export function VoicesPanel({ onClose, more, scope }: { onClose?: () => void; more?: ReactNode; scope?: VoiceScope }) {
   const ws = useWorkspace()
+  const editor = useEditor()
   const api = useMemo(() => (ws.server ? voicesApi(ws.server, loadSettings().password) : null), [ws.server])
+  const samples = useSamples(api)
+  /** Only the voices heard in the meetings this was opened for; null until that's been chosen (it starts as the scope says). */
+  const [scoped, setScoped] = useState<boolean | null>(null)
   const [state, setState] = useState<VoicesState | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [note, setNote] = useState<{ text: string; undo?: string; bad?: boolean } | null>(null)
@@ -93,7 +128,14 @@ export function VoicesPanel({ onClose, more }: { onClose?: () => void; more?: Re
   }
 
   const voices = state?.voices ?? []
-  const rows = shown(voices, { find, sort, onlyLook })
+  const within = (meeting: string) => !!scope?.meetings.includes(meeting)
+  const ofScope = scope ? voices.filter((v) => v.meetings.some((m) => within(m.id))) : []
+  const unnamedOfScope = scope ? (state?.unnamed ?? []).filter((u) => within(u.meeting)) : []
+  // Nothing of those meetings is known here: there's nothing to show on its own.
+  const canScope = ofScope.length + unnamedOfScope.length > 0
+  const onlyScope = canScope && (scoped ?? !!scope?.on)
+  const rows = shown(onlyScope ? ofScope : voices, { find, sort, onlyLook })
+  const unnamed = onlyScope ? unnamedOfScope : (state?.unnamed ?? [])
   const look = lookLine(voices)
   const others = (v: KnownVoice) => {
     // Those it sounds like first: they're who it most likely is.
@@ -137,6 +179,85 @@ export function VoicesPanel({ onClose, more }: { onClose?: () => void; more?: Re
       return { text: 'Saved a copy of the voices. It holds what people sound like, so keep it somewhere safe.' }
     })
 
+  const nameUnnamed = (u: UnnamedVoice, to: string) => {
+    const name = to.trim()
+    if (!api || !name || numbered(name)) return
+    const theirs = voices.some((v) => v.name.toLowerCase() === name.toLowerCase())
+    void run(async () => {
+      const now = await api.nameUnnamed(u.id, name)
+      // The meeting is on the board that's open: its notes say who it was too.
+      const frame = editor.readOnly ? null : await meetingWith(ws, editor, u.meeting, u.called).catch(() => null)
+      if (frame !== null) await renamePerson(ws, editor, frame, u.called, now, { local: true })
+      const here = frame !== null && u.called.toLowerCase() !== now.toLowerCase() ? ` This board’s meeting says ${now} in place of ${u.called} now.` : ''
+      return { text: `${theirs ? `What ${u.called} said in that meeting is ${now}’s now. If that was wrong, take the meeting back under ${now}’s Meetings.` : `${now} is remembered from now on, in every meeting.`}${here}` }
+    })
+  }
+
+  const unnamedRow = (u: UnnamedVoice) => {
+    const key = `unnamed ${u.id}`
+    const mine = act?.id === key && act.what === 'name' ? act : null
+    const like = likeLine(u)
+    // Who they most likely are, to say so in one press: who they sound like, or what the meeting called them.
+    const guess = u.like?.same ? u.like.name : !numbered(u.called) ? u.called : ''
+    return (
+      <li key={u.id} className="voice-row">
+        <div className="voice-top">
+          {u.sample && <PlaySample samples={samples} id={u.sample} who={u.called} />}
+          <div className="voice-who">
+            <div className="voice-title">
+              <strong>{u.called}</strong>
+              {!numbered(u.called) && (
+                <span className="voice-flag guess" title="The assistant worked this name out from what was said. The server didn’t take the voice for the one it remembers by that name, or only remembers voices people name">
+                  not remembered yet
+                </span>
+              )}
+            </div>
+            <p className="muted voice-meta">{unnamedLine(u)}</p>
+          </div>
+          <div className="voice-actions">
+            {guess && (
+              <button type="button" disabled={busy} onClick={() => nameUnnamed(u, guess)} aria-label={`${u.called} is ${guess}`}>
+                It’s {guess}
+              </button>
+            )}
+            <button type="button" disabled={busy} aria-expanded={!!mine} onClick={() => setAct(mine ? null : { id: key, what: 'name', draft: '' })} aria-label={`Name ${u.called}`}>
+              {guess ? 'Someone else…' : 'Name…'}
+            </button>
+            <button type="button" className="danger" disabled={busy} title="A noise, or nobody worth a name: stop keeping it" onClick={() => api && void run(async () => (await api.dropUnnamed(u.id), { text: `${u.called} from that meeting isn’t kept any more.` }))} aria-label={`Stop keeping ${u.called}`}>
+              Nobody
+            </button>
+          </div>
+        </div>
+        {like && !mine && <p className="voice-alike muted">{like}</p>}
+        {mine && (
+          <form
+            className="voice-form"
+            onSubmit={(e) => {
+              e.preventDefault()
+              nameUnnamed(u, mine.draft)
+            }}
+          >
+            <label>
+              <span>Who is this?</span>
+              <input autoFocus value={mine.draft} maxLength={40} list="voices-known-names" placeholder="Their name" onChange={(e) => setAct({ ...mine, draft: e.target.value })} />
+            </label>
+            <button type="submit" className="primary" disabled={busy || !mine.draft.trim() || numbered(mine.draft)}>
+              Name
+            </button>
+            <button type="button" onClick={() => setAct(null)}>
+              Cancel
+            </button>
+            <p className="muted">
+              {voices.some((v) => v.name.toLowerCase() === mine.draft.trim().toLowerCase())
+                ? `${mine.draft.trim()} is remembered already: what was heard here becomes more of their voice, as one more of their meetings.`
+                : 'They’re known by that name in every meeting from then on. The name of someone already remembered adds this to their voice.'}
+            </p>
+          </form>
+        )}
+      </li>
+    )
+  }
+
   const row = (v: KnownVoice) => {
     const looks = looksOf(v)
     const mine = act?.id === v.id ? act : null
@@ -144,6 +265,7 @@ export function VoicesPanel({ onClose, more }: { onClose?: () => void; more?: Re
     return (
       <li key={v.id} className="voice-row">
         <div className="voice-top">
+          {v.sample && <PlaySample samples={samples} id={v.sample} who={v.name} />}
           <div className="voice-who">
             <div className="voice-title">
               <strong>{v.name}</strong>
@@ -256,6 +378,7 @@ export function VoicesPanel({ onClose, more }: { onClose?: () => void; more?: Re
             <ul>
               {v.meetings.map((m) => (
                 <li key={m.id}>
+                  {m.sample && <PlaySample samples={samples} id={m.sample} who={`${v.name} in this meeting`} />}
                   <span>
                     {meetingLine(m)}
                     {m.odd && <strong className="voice-odd"> It sounds unlike the rest: likely someone else.</strong>}
@@ -281,6 +404,7 @@ export function VoicesPanel({ onClose, more }: { onClose?: () => void; more?: Re
 
   const binRow = (b: BinnedVoice) => (
     <li key={b.id}>
+      {b.sample && <PlaySample samples={samples} id={b.sample} who={b.name} />}
       <div>
         <strong>{b.name}</strong>
         <p className="muted">{binLine(b)}</p>
@@ -323,6 +447,11 @@ export function VoicesPanel({ onClose, more }: { onClose?: () => void; more?: Re
           </button>
         </p>
       )}
+      {samples.problem && (
+        <p className="voices-note bad" role="alert">
+          <span>{samples.problem}</span>
+        </p>
+      )}
       {!api ? (
         <p>Voices are remembered by a BrainCraft server, and this board isn’t on one.</p>
       ) : problem ? (
@@ -331,8 +460,23 @@ export function VoicesPanel({ onClose, more }: { onClose?: () => void; more?: Re
         <p className="muted">Looking…</p>
       ) : (
         <>
+          {scope && canScope && (
+            <p className="voices-look voices-scope">
+              <span>
+                {onlyScope
+                  ? `Showing only the voices heard ${scope.where}: ${[ofScope.length ? `${ofScope.length} remembered` : '', unnamedOfScope.length ? `${unnamedOfScope.length} not named yet` : ''].filter(Boolean).join(', ')}.`
+                  : `${ofScope.length + unnamedOfScope.length === 1 ? 'One of these was' : `${ofScope.length + unnamedOfScope.length} of these were`} heard ${scope.where}.`}
+              </span>
+              <button type="button" className="link" aria-pressed={onlyScope} onClick={() => setScoped(!onlyScope)}>
+                {onlyScope ? 'Show every voice' : ofScope.length + unnamedOfScope.length === 1 ? 'Show only that one' : 'Show only those'}
+              </button>
+            </p>
+          )}
           {!voices.length ? (
-            <p className="voices-none">No voices are remembered yet. Once a voice in a meeting has a name (you give it one, or the assistant works it out), it’s known in every meeting after, and it’s listed here.</p>
+            <p className="voices-none">
+              No voices are remembered yet. Once a voice in a meeting has a name (you give it one, or the assistant works it out), it’s known in every meeting after, and it’s listed here.
+              {unnamed.length ? ' The ones below were heard, and are waiting for a name.' : ''}
+            </p>
           ) : (
             <>
               <div className="voices-tools">
@@ -356,6 +500,20 @@ export function VoicesPanel({ onClose, more }: { onClose?: () => void; more?: Re
               )}
               {rows.length ? <ul className="voices-list">{rows.map(row)}</ul> : <p className="muted voices-none">No voice {onlyLook ? 'that wants looking at ' : ''}matches “{find.trim()}”.</p>}
             </>
+          )}
+          {!!unnamed.length && (
+            <section className="voices-unnamed" aria-label="Heard in meetings, not named yet">
+              <h3>Heard in meetings, not named yet</h3>
+              <p className="muted">
+                Voices that counted in a meeting and were never given a name the server took them for. Listen, then say who each is, and they’re known from then on. Each is kept for {state.unnamedDays} days after it was last heard.
+              </p>
+              <ul className="voices-list">{unnamed.map(unnamedRow)}</ul>
+              <datalist id="voices-known-names">
+                {voices.map((v) => (
+                  <option key={v.id} value={v.name} />
+                ))}
+              </datalist>
+            </section>
           )}
           {!!state.bin.length && (
             <section className="voices-bin" aria-label="Forgotten, joined or taken back">

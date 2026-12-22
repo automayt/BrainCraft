@@ -825,7 +825,7 @@ function MeetingTools({ id }: { id: number }) {
               ))}
             </select>
           ))}
-        <button title="Who was in the meeting: correct a name once, and it changes everywhere in it" onClick={() => ui.openMeetingPeople(id)}>
+        <button title="Who was in the meeting, and their voices: listen to each, and name or correct one once to change it everywhere" onClick={() => ui.openMeetingPeople(id)}>
           People
         </button>
         {!editor.readOnly && (

@@ -13865,9 +13865,15 @@ button.inbox-entry:focus-visible {
 }
 
 .voice-who,
-.voices-bin li > div:first-child {
+.voices-bin li > div:first-of-type {
   flex: 1 1 220px;
   min-width: 0;
+}
+
+/* With a sample to play before it, the name stays beside the button on a narrow screen. */
+.voice-play + .voice-who,
+.voices-bin li > .voice-play + div {
+  flex-basis: 150px;
 }
 
 .voice-title {
@@ -13959,7 +13965,72 @@ button.inbox-entry:focus-visible {
   display: flex;
   gap: 10px;
   justify-content: space-between;
-  align-items: baseline;
+  align-items: center;
+}
+
+.voice-meetings li > span {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Hear a voice: a round button before its name, filled while it plays. */
+.voice-play {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+  justify-content: center;
+  align-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  color: var(--accent);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.voice-play:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.voice-play.on {
+  color: var(--surface);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.voice-play.worded {
+  width: auto;
+  padding: 0 12px 0 9px;
+  font-size: 12.5px;
+}
+
+.voice-meetings .voice-play,
+.voices-bin .voice-play {
+  width: 26px;
+  height: 26px;
+}
+
+/* Voices heard in meetings that nobody named, and the voices of only some meetings. */
+.voices-unnamed {
+  margin-top: 22px;
+}
+
+.voices-unnamed h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.voices-unnamed > p {
+  max-width: 70ch;
+  margin-bottom: 10px;
+}
+
+.voices-body .voices-scope {
+  margin-top: 0;
 }
 
 .voice-odd {
@@ -14028,10 +14099,50 @@ button.inbox-entry:focus-visible {
   margin: 16px 0 0;
 }
 
-/* Who was in a meeting: each person, a name to correct, and who they're the same person as. */
+/* Who was in a meeting: each person, how they sounded, a name to correct, and who they're the same person as. */
 .modal.meeting-people {
-  width: min(620px, calc(100% - 32px));
-  max-height: 80vh;
+  width: min(660px, calc(100% - 32px));
+  max-height: 84vh;
+}
+
+.meeting-people-body li {
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+
+.meeting-people-body li:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.meeting-person-top {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-bottom: 8px;
+}
+
+.meeting-person-who {
+  flex: 1;
+  min-width: 0;
+}
+
+.meeting-people-body .meeting-person-said,
+.meeting-people-body .meeting-person-server {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.meeting-people-body .meeting-people-problem {
+  padding: 8px 12px;
+  background: var(--danger-soft);
+  border-radius: var(--r-ctl);
+}
+
+.meeting-people-body form > button {
+  padding: 6px 10px;
+  font-size: 12.5px;
 }
 
 .meeting-people-body {
@@ -14046,7 +14157,6 @@ button.inbox-entry:focus-visible {
 
 .meeting-people-body ul {
   display: grid;
-  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -14061,17 +14171,14 @@ button.inbox-entry:focus-visible {
 }
 
 .meeting-people-body label {
-  flex: 1 1 250px;
+  flex: 1 1 180px;
   flex-wrap: nowrap;
 }
 
 .meeting-person {
-  flex: none;
-  width: 7.5em;
-  overflow: hidden;
+  font-size: 14px;
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .meeting-people-body input,

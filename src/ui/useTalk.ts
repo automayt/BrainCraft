@@ -205,6 +205,11 @@ export function useTalk(o: TalkOptions) {
   const guessed = useRef(new Set<number>())
   /** The conversation the server knows this talk's voices by. */
   const conversationRef = useRef('')
+  /**
+   * The server's own short names for the conversations heard since they were last asked for: what
+   * it keeps each one's voices under (their samples, and the ones nobody named).
+   */
+  const heardIn = useRef<string[]>([])
   /** Tells the server a voice's name, so it remembers the voice by it: given by hand, or worked out (`guess`). */
   const remember = (n: number, name: string, guess: boolean) => {
     const { server, password, serverVoices } = latest.current
@@ -476,8 +481,9 @@ export function useTalk(o: TalkOptions) {
             ...(before ? { 'x-transcribe-context': encodeURIComponent(before) } : {}),
           },
         })
-        const out = (await res.json().catch(() => ({}))) as { text?: string; voice?: number; name?: unknown; merged?: unknown; was?: unknown; unclear?: unknown; error?: string }
+        const out = (await res.json().catch(() => ({}))) as { text?: string; voice?: number; name?: unknown; merged?: unknown; was?: unknown; unclear?: unknown; meeting?: unknown; error?: string }
         if (!res.ok) throw new Error(out.error ?? `Speech to text failed (${res.status})`)
+        if (typeof out.meeting === 'string' && /^[\w-]{4,24}$/.test(out.meeting) && !heardIn.current.includes(out.meeting)) heardIn.current.push(out.meeting)
         const merged = Array.isArray(out.merged) ? out.merged.filter((m): m is [number, number] => Array.isArray(m) && m.length === 2 && m.every((x) => Number.isInteger(x) && x > 0)) : []
         const name = typeof out.name === 'string' ? out.name.replace(/[[\]\n]+/g, ' ').trim().slice(0, 40) : ''
         const was = Array.isArray(out.was) ? out.was.filter((m): m is [string, number] => Array.isArray(m) && m.length === 2 && typeof m[0] === 'string' && Number.isInteger(m[1]) && m[1] > 0) : []
@@ -575,6 +581,11 @@ export function useTalk(o: TalkOptions) {
     heard: heard.current,
     /** The server tells voices apart here. */
     voicesOn: hearingFor(o) === 'server' && !!o.serverVoices,
+    /**
+     * The server's short names for the conversations heard since this was last asked: what a
+     * meeting's record keeps, so its voices can be listened to and named after it's over.
+     */
+    takeMeetings: () => heardIn.current.splice(0),
     /**
      * Names a voice; the assistant hears it, and changes the voice to the name on the board. The
      * server remembers the voice by that name, to know them in later meetings.

@@ -5,6 +5,12 @@ import { req, res } from './accounts/fakes'
 import { type Embedder, VoiceBook, Voices, selfAlike, wavSamples } from './speakers'
 import { Transcriber } from './transcribe'
 
+/** An answer without which meeting the phrase was heard in (that's looked at in voiceSamples.test.ts). */
+function heardAs<T extends object>(body: T): T {
+  delete (body as { meeting?: unknown }).meeting
+  return body
+}
+
 /** A 16-bit WAV of `seconds` of sound, as the app sends, with `channels` channels. */
 function wav(seconds: number, rate = 16000, channels = 1, value = 0.25): Buffer {
   const frames = Math.round(seconds * rate)
@@ -540,7 +546,7 @@ describe('transcribing with voices', () => {
       },
     }) as unknown as IncomingMessage
     await t.handle(request, r, new URL(`http://localhost${path}`))
-    return (await r.reply).body as { text?: string; voice?: number; merged?: [number, number][]; was?: [string, number][] }
+    return heardAs((await r.reply).body as { text?: string; voice?: number; merged?: [number, number][]; was?: [string, number][] })
   }
 
   it('says whose an earlier phrase was, by the name the app gave it', async () => {
@@ -668,7 +674,7 @@ describe('voices remembered by name', () => {
     }
     const say = async (meeting: string, who: number) => {
       next = print(who)
-      return (await call('POST', `/api/ai/transcribe?voices=${meeting}`, wav(2))).body
+      return heardAs((await call('POST', `/api/ai/transcribe?voices=${meeting}`, wav(2))).body)
     }
     const name = (meeting: string, voice: number, as: string) => call('POST', `/api/ai/voices?voices=${meeting}`, Buffer.from(JSON.stringify({ voice, name: as })))
     return { book, voices, call, say, name }
@@ -1053,7 +1059,7 @@ describe('two voices said to be one person', () => {
     }
     const say = async (sound: Float32Array) => {
       next = sound
-      return (await call('POST', '/api/ai/transcribe?voices=meeting1', wav(2))).body
+      return heardAs((await call('POST', '/api/ai/transcribe?voices=meeting1', wav(2))).body)
     }
     const same = (voice: unknown, into: unknown) => call('POST', '/api/ai/voices?voices=meeting1', Buffer.from(JSON.stringify({ voice, same: into })))
     for (const s of [near, near, far, far]) await say(s)

@@ -13,6 +13,7 @@
 
 import { createHash } from 'node:crypto'
 import { type VoiceBook, cleanName, cosine } from './voiceBook'
+import { CLIP_SECONDS, type SampleStore, type Sound, clipOf } from './voiceSamples'
 
 export { VoiceBook, cleanName, voiceFile } from './voiceBook'
 export type { KnownVoice, Taught } from './voiceBook'
@@ -182,6 +183,11 @@ export interface VoicesOptions {
    * assistant worked out; "named" for only those someone named.
    */
   remember?: 'all' | 'named'
+  /**
+   * Where a sample of each voice is kept, to listen to (see voiceSamples.ts); without it (or
+   * without `book`, which says whose each sample is) none are kept.
+   */
+  samples?: SampleStore | null
 }
 
 interface Voice {
@@ -208,13 +214,22 @@ interface Voice {
    * two sounds together would make one that's like neither, and they'd be heard as someone new again.
    */
   as?: number
+  /**
+   * A sample of it to listen to: a few seconds of the phrase most typical of it so far (`worth`:
+   * how typical, and how long). The sound itself until the voice counts; from then on it's kept
+   * with what's remembered, by `id`. `told`: what's remembered of its name has been told of it.
+   */
+  clip?: { worth: number; wav?: Buffer; id?: string; told?: boolean }
+  /** Kept as one of the meeting's voices that nobody has named (see `VoiceBook.hold`). */
+  held?: boolean
 }
 
 interface Talk {
   /** A short name for the conversation that says nothing of who's in it or where: what a remembered voice keeps of it by. */
   source: string
-  /** Who's running it, when the server knows people by account. */
+  /** Who's running it, when the server knows people by account: their name, and their account. */
   by?: string
+  byId?: string
   at: number
   voices: Voice[]
   next: number
@@ -231,6 +246,13 @@ interface Talk {
 /** Maybes kept per conversation, and how long one waits to be heard again. */
 const MAYBES = 8
 const MAYBE_MS = 10 * 60_000
+
+/** A phrase as it was just heard: how alike it is to the voice it went to, how long it is, and its sound. */
+interface Heard {
+  score: number
+  seconds: number
+  sound?: Sound
+}
 
 const unit = (v: Float32Array) => {
   let s = 0
@@ -260,7 +282,7 @@ export class Voices {
   private lastFit: number | null = null
 
   constructor(o: VoicesOptions = {}) {
-    this.o = { threshold: 0.72, same: 0.87, fit: false, most: 12, shortest: 1.2, heardTimes: 2, conversations: 500, forgetMs: 8 * 60 * 60_000, now: Date.now, book: null, recall: 0.9, remember: 'all', ...given(o) }
+    this.o = { threshold: 0.72, same: 0.87, fit: false, most: 12, shortest: 1.2, heardTimes: 2, conversations: 500, forgetMs: 8 * 60 * 60_000, now: Date.now, book: null, recall: 0.9, remember: 'all', samples: null, ...given(o) }
     this.base = this.settings()
   }
 
@@ -337,6 +359,65 @@ export class Voices {
     return (v.as ? talk.voices.find((x) => x.n === v.as) : undefined) ?? v
   }
 
+  /** The short name a conversation's voices are remembered by (it says nothing of who's in it or where); null before anything was heard in it. */
+  sourceOf(conversation: string): string | null {
+    return this.talks.get(conversation)?.source ?? null
+  }
+
+  /**
+   * Names a voice in the conversation remembered by a short name (see `sourceOf`), while that
+   * conversation is still going or not long over. False when it isn't, or has no such voice: what's
+   * kept of the voice is then all there is to name (see `VoiceBook.nameHeld`).
+   */
+  nameIn(source: string, n: number, name: string): boolean {
+    for (const [conversation, talk] of this.talks) if (talk.source === source) return this.name(conversation, n, name)
+    return false
+  }
+
+  /**
+   * Where a voice that counts stands with what's remembered: its sample is kept; and while it has
+   * no name the server took it for, the voice itself is kept as one of the meeting's that nobody
+   * has named, to be listened to and named later.
+   */
+  private settle(talk: Talk, v: Voice) {
+    const book = this.o.book
+    if (!book || !v.n) return
+    const unheld = () => {
+      if (v.held) book.release(talk.source, v.n)
+      v.held = undefined
+    }
+    // Another of the meeting's voices, by hand: that one is who it is, and its sample is the one to know them by.
+    if (v.as) {
+      unheld()
+      v.clip = undefined
+      return
+    }
+    if (v.clip?.wav) {
+      const id = this.o.samples?.put(v.clip.wav)
+      v.clip = id ? { worth: v.clip.worth, id } : undefined
+    }
+    if (v.name && v.taught) {
+      unheld()
+      if (v.clip?.id && !v.clip.told) {
+        book.sample(v.name, talk.source, v.clip.id)
+        v.clip.told = true
+      }
+    } else {
+      book.hold(this.heardIn(talk), v.n, v.sum, v.heard, v.name, v.clip?.id)
+      v.held = true
+    }
+  }
+
+  /** A phrase just heard as a voice: a better sample of it than the one kept, when it's more typical of the voice, or longer. */
+  private sampled(v: Voice, now: Heard | undefined) {
+    if (!now?.sound || !this.o.samples || !this.o.book || v.as) return
+    const worth = now.score * Math.min(1, now.seconds / CLIP_SECONDS)
+    // Only one clearly better: each one kept is a file written.
+    if (v.clip && worth < v.clip.worth * 1.1) return
+    const wav = clipOf(now.sound)
+    if (wav) v.clip = { worth, wav }
+  }
+
   /**
    * Two voices in a conversation are one person, said by hand: `from` is `into` from now on, and
    * so is everything heard in either of their sounds. `into` keeps its name; without one it takes
@@ -363,6 +444,8 @@ export class Voices {
     // Whatever was the same as the one that went is the same as the one that stays.
     for (const v of talk.voices) if (v === drop || v.as === drop.n) v.as = keep.n
     talk.at = this.o.now()
+    this.settle(talk, drop)
+    this.settle(talk, keep)
     return true
   }
 
@@ -389,6 +472,9 @@ export class Voices {
         if (v.taught) book?.check(clean, talk.by)
         else this.teach(talk, v)
       }
+      // Its own name, said by a person: theirs, even where it was only what the meeting called it.
+      else if (!guessed && !v.taught) this.teach(talk, v)
+      this.settle(talk, v)
       return true
     }
     if (guessed) {
@@ -398,6 +484,7 @@ export class Voices {
       v.guessed = true
       v.recalled = undefined
       this.teach(talk, v)
+      this.settle(talk, v)
       return true
     }
     // Known from another meeting by a name nobody ever checked, and it was wrong: all that's
@@ -412,17 +499,19 @@ export class Voices {
     v.guessed = undefined
     v.recalled = undefined
     this.teach(talk, v)
+    this.settle(talk, v)
     return true
   }
 
   /** Where a conversation's voices are heard, for what's remembered of them. */
   private heardIn(talk: Talk) {
-    return { source: talk.source, ...(talk.by ? { by: talk.by } : {}) }
+    return { source: talk.source, ...(talk.by ? { by: talk.by } : {}), ...(talk.byId ? { byId: talk.byId } : {}) }
   }
 
   private untaught(talk: Talk, v: Voice) {
-    if (v.name && v.taught) this.o.book?.unlearn(v.name, v.taught.sum, v.taught.heard, this.heardIn(talk))
+    if (v.name && v.taught) this.o.book?.unlearn(v.name, v.taught.sum, v.taught.heard, this.heardIn(talk), v.clip?.id, v.n)
     v.taught = undefined
+    if (v.clip) v.clip.told = undefined
   }
 
   /** All of a named voice so far goes to its name. */
@@ -435,8 +524,13 @@ export class Voices {
       const alike = book.alike(v.name, v.sum)
       if (alike !== null && alike < this.o.same) return
     }
-    book.learn(v.name, v.sum, v.heard, v.guessed ? 'guess' : v.recalled ? 'more' : 'hand', this.heardIn(talk))
+    const dims = book.alike(v.name, v.sum)
+    book.learn(v.name, v.sum, v.heard, v.guessed ? 'guess' : v.recalled ? 'more' : 'hand', this.heardIn(talk), v.n ? { n: v.n, ...(v.clip?.id ? { clip: v.clip.id } : {}) } : undefined)
+    // (Not when the name is someone's whose voiceprints are another kind: nothing was learned.)
+    if (dims === null && book.alike(v.name, v.sum) === null) return
     v.taught = { sum: Float32Array.from(v.sum), heard: v.heard }
+    if (v.clip?.id) v.clip.told = true
+    v.held = undefined
   }
 
   /** A voice sure enough to count, and not yet anyone: maybe someone known from another meeting. */
@@ -459,9 +553,10 @@ export class Voices {
    * if its voice only becomes known later (someone new, once they're heard again), the app can be
    * told which phrase that was (see `placed`). `self`: how alike the phrase is to itself, when
    * it's long enough to say (see `selfAlike`). `by`: who's running the conversation, when the
-   * server knows people by account (kept with what's remembered of its voices).
+   * server knows people by account (kept with what's remembered of its voices). `more`: their
+   * account, and the phrase's sound, for a sample of the voice to be cut from.
    */
-  place(conversation: string, print: Float32Array, seconds: number, people?: number | null, phrase?: string, self?: number | null, by?: string): number | null {
+  place(conversation: string, print: Float32Array, seconds: number, people?: number | null, phrase?: string, self?: number | null, by?: string, more?: { byId?: string; sound?: Sound }): number | null {
     const now = this.o.now()
     this.forget(now)
     let talk = this.talks.get(conversation)
@@ -471,6 +566,8 @@ export class Voices {
     }
     talk.at = now
     if (by) talk.by = by
+    if (more?.byId) talk.byId = more.byId
+    const sound = more?.sound
     if (typeof self === 'number' && Number.isFinite(self)) {
       talk.selves.push(self)
       if (talk.selves.length > SELVES) talk.selves.shift()
@@ -501,20 +598,23 @@ export class Voices {
       const { best, score } = nearest(known)
       if (!best) return null
       // Only a phrase that sounds like them shapes what they sound like.
-      return score >= bars.threshold ? this.join(talk, best, p, now, phrase, bars.same) : this.person(talk, best).n
+      return score >= bars.threshold ? this.join(talk, best, p, now, phrase, bars.same, { score, seconds, sound }) : this.person(talk, best).n
     }
     // Whichever voice, or maybe, it's most like takes it, when it's like enough. (Once, a voice
     // already known came first: someone new who sounded a little like them went to them, and
     // the voice grew to sound like everyone.)
     const { best, score } = nearest(fits)
-    if (best && score >= bars.threshold) return this.join(talk, best, p, now, phrase, bars.same)
+    if (best && score >= bars.threshold) return this.join(talk, best, p, now, phrase, bars.same, { score, seconds, sound })
     // Too short to be sure it's someone new: the nearest voice already known, left as it was.
     if (seconds < this.o.shortest) {
       const near = nearest(known).best
       return near ? this.person(talk, near).n : null
     }
     // Maybe someone new: a voice once heard again.
-    talk.voices.push({ n: 0, sum: Float32Array.from(p), heard: 1, at: now, phrases: phrase ? [phrase] : [] })
+    const maybe: Voice = { n: 0, sum: Float32Array.from(p), heard: 1, at: now, phrases: phrase ? [phrase] : [] }
+    // (Its first phrase is all there is of it: as typical as a phrase only just alike enough.)
+    this.sampled(maybe, { score: bars.threshold, seconds, sound })
+    talk.voices.push(maybe)
     const maybes = talk.voices.filter((v) => !v.n)
     if (maybes.length > MAYBES) talk.voices.splice(talk.voices.indexOf(maybes[0]), 1)
     return null
@@ -541,10 +641,11 @@ export class Voices {
     return out
   }
 
-  private join(talk: Talk, v: Voice, p: Float32Array, now: number, phrase: string | undefined, same: number): number | null {
+  private join(talk: Talk, v: Voice, p: Float32Array, now: number, phrase: string | undefined, same: number, heard?: Heard): number | null {
     for (let i = 0; i < p.length; i++) v.sum[i] += p[i]
     v.heard++
     v.at = now
+    this.sampled(v, heard)
     // Someone known: this phrase is more of what they sound like.
     if (v.name && v.taught && this.o.book) {
       this.o.book.learn(v.name, p, 1, 'more', this.heardIn(talk))
@@ -578,16 +679,24 @@ export class Voices {
       for (let i = 0; i < keep.sum.length; i++) keep.sum[i] += drop.sum[i]
       keep.heard += drop.heard
       keep.at = now
+      // The better sample of the two is the one person's.
+      if (drop.clip && (!keep.clip || drop.clip.worth > keep.clip.worth)) keep.clip = { ...drop.clip, told: undefined }
+      if (drop.held) this.o.book?.release(talk.source, drop.n)
       talk.voices.splice(talk.voices.indexOf(drop), 1)
       talk.merged.push([drop.n, keep.n])
       for (const x of talk.voices) if (x.as === drop.n) x.as = keep.n
       into = keep
     }
+    this.settle(talk, into)
     return this.person(talk, into).n
   }
 
   private forget(now: number) {
-    for (const [k, t] of this.talks) if (now - t.at > this.o.forgetMs) this.talks.delete(k)
+    for (const [k, t] of this.talks) {
+      if (now - t.at > this.o.forgetMs) this.talks.delete(k)
+      // A maybe that waited too long won't count: its sound needn't be kept in mind.
+      else if (now - t.at > MAYBE_MS) for (const v of t.voices) if (!v.n) v.clip = undefined
+    }
     // The longest quiet go first.
     while (this.talks.size >= this.o.conversations) {
       let oldest: string | undefined

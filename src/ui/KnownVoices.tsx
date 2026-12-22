@@ -38,7 +38,7 @@ export function KnownVoices({ server, password }: { server: string; password?: s
         </p>
       )}
       {ui.openVoices && !problem && (
-        <button type="button" onClick={ui.openVoices}>
+        <button type="button" onClick={() => ui.openVoices?.()}>
           Remembered voices…
         </button>
       )}
