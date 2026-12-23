@@ -274,6 +274,9 @@ Admin, next:
   the tab title and wiki-links, so boards are easy to tell apart.
 - [x] **Many stickies at once.** Type or paste a list, one idea per line, and
   get a tidy grid of sticky notes (an indented list still makes a mind map).
+- [x] **A pad of colours for new stickies.** The sticky note tool shows the
+  fills; the one picked is the colour of the notes that person adds from then
+  on, or a different one each time.
 - [x] **Code blocks.** Code with syntax highlighting and a language label, for
   friends who share snippets.
 

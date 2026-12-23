@@ -23,8 +23,11 @@ export function listLines(text: string): string[] | null {
   return lines
 }
 
-/** Adds one sticky note per line in a grid centred on `at` (up to six across). */
-export function stickyGrid(b: Board, lines: string[], at: Vec): [Board, Id[]] {
+/**
+ * Adds one sticky note per line in a grid centred on `at` (up to six across). `color` says what
+ * colour the next one is, given the board so far; without it they're the usual yellow.
+ */
+export function stickyGrid(b: Board, lines: string[], at: Vec, color?: (b: Board) => string): [Board, Id[]] {
   const { w, h } = defaultSize('sticky')
   const gap = 24
   const cols = Math.min(6, Math.ceil(Math.sqrt(lines.length)))
@@ -34,7 +37,7 @@ export function stickyGrid(b: Board, lines: string[], at: Vec): [Board, Id[]] {
   const ids: Id[] = []
   lines.forEach((text, k) => {
     let id: Id
-    ;[b, id] = addItem(b, newItem('sticky', { x: x0 + (k % cols) * (w + gap), y: y0 + Math.floor(k / cols) * (h + gap), w, h }, { text }))
+    ;[b, id] = addItem(b, newItem('sticky', { x: x0 + (k % cols) * (w + gap), y: y0 + Math.floor(k / cols) * (h + gap), w, h }, { text, ...(color ? { color: color(b) } : {}) }))
     ids.push(id)
   })
   return [b, ids]

@@ -60,6 +60,8 @@ export function commands(editor: Editor, ui: Ui): Command[] {
         editor.placeHere()
       },
     })),
+    // (Picking the tool opens its pad of colours.)
+    ...(editor.readOnly ? [] : [{ id: 'sticky-colour', label: 'Colour of new sticky notes…', group: 'Create', aliases: 'sticky note color colour pad yellow orange red pink violet blue cyan green grey gray white different mixed each', run: () => editor.setTool('sticky') }]),
     { id: 'emote', label: 'Send an emote', group: 'Together', keys: 'E', aliases: 'emoji react party celebrate live', run: () => editor.openEmotePicker() },
     { id: 'chat', label: 'Say something by your cursor', group: 'Together', keys: '/', aliases: 'cursor chat message talk live', run: () => editor.setChatting(true) },
     ...[1, 3, 5, 10].map((m) => ({ id: `timer-${m}`, label: `Start a ${m}-minute countdown for everyone`, group: 'Together', aliases: 'timer countdown timebox clock brainstorm', run: () => editor.startTimer(m * 60) })),

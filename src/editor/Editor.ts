@@ -56,6 +56,7 @@ import { embedKeys, toggleTask } from '../model/markdown'
 import * as WH from '../model/wheel'
 import * as FL from '../model/flip'
 import { listLines, stickyGrid } from '../model/stickyGrid'
+import { cleanStickyChoice, nextStickyChoice, STICKY_MIXED, type StickyChoice, stickyChoiceName, stickyColorFor } from '../model/stickyColor'
 import { codeSize, fencedCode, langId } from '../model/code'
 import { type Patch, applyPatches, diff, renumbered } from '../collab/patch'
 import { ID_BLOCK, type PeerInfo, type Signal } from '../collab/protocol'
@@ -310,6 +311,16 @@ function readDrawByHand(): boolean {
     return globalThis.localStorage?.getItem(DRAW_BY_HAND) === '1'
   } catch {
     return false
+  }
+}
+
+/** Where this browser keeps the colour its person's new sticky notes come in. */
+const STICKY_COLOR = 'braincraft:sticky-color'
+function readStickyColor(): StickyChoice {
+  try {
+    return cleanStickyChoice(globalThis.localStorage?.getItem(STICKY_COLOR))
+  } catch {
+    return cleanStickyChoice(null)
   }
 }
 
@@ -747,6 +758,8 @@ export class Editor {
   penWidth = 4
   /** This person draws new objects by hand, whatever the board does (kept in this browser). */
   drawByHand = readDrawByHand()
+  /** The colour this person's new sticky notes come in: a fill, or a different one each time. */
+  stickyColor: StickyChoice = readStickyColor()
   /** The symbol the flowchart tool places. */
   flowShape: FlowShape = 'process'
   /** The flowchart shape panel stays open while building a flowchart, until closed or another tool is picked. */
@@ -2645,7 +2658,9 @@ export class Editor {
     const same = source?.kind === shape
     const size = same ? { w: source!.w, h: source!.h } : defaultSize(shape)
     const shapes = (k?: Kind) => k === 'rect' || k === 'ellipse'
-    const color = same || (shapes(source?.kind) && shapes(shape)) ? { color: source!.color } : {}
+    // (A note from something that isn't one is this person's colour; so is every note when they're taking turns.)
+    const own = shape === 'sticky' && (!same || this.stickyColor === STICKY_MIXED)
+    const color = own ? this.stickyFill() : same || (shapes(source?.kind) && shapes(shape)) ? { color: source!.color } : {}
     const item = B.newItem(shape, rectFromCenter(p.at, size.w, size.h), { ...color, ...(same ? { fontSize: source!.fontSize, ...(source!.fontFixed ? { fontFixed: true as const } : {}) } : {}), ...(source?.sketch ? { sketch: true as const } : {}) })
     const [b, id] = B.addItem(this.board, item)
     this.apply(B.connect(b, p.from, id)[0])
@@ -3363,6 +3378,24 @@ export class Editor {
   }
 
   /** Whether everything selected that can be drawn by hand is. */
+  /** The colour of the sticky notes this person adds from now on (theirs alone, kept in this browser). */
+  setStickyColor(choice: StickyChoice) {
+    this.stickyColor = cleanStickyChoice(choice)
+    try {
+      // The usual yellow is what a browser with nothing kept gets.
+      if (this.stickyColor === cleanStickyChoice(null)) localStorage.removeItem(STICKY_COLOR)
+      else localStorage.setItem(STICKY_COLOR, this.stickyColor)
+    } catch {
+      // Not kept between visits.
+    }
+    this.emit()
+  }
+
+  /** What a new sticky note on `b` starts with: this person's colour. */
+  private stickyFill(b: Board = this.board): { color: string } {
+    return { color: stickyColorFor(this.stickyColor, b) }
+  }
+
   /** New objects drawn by hand (just for this person), or not. */
   setDrawByHand(on: boolean) {
     this.drawByHand = on
@@ -3508,7 +3541,7 @@ export class Editor {
     if (lines) {
       let ids: Id[] = []
       this.edit((b) => {
-        const [next, made] = stickyGrid(b, lines, at)
+        const [next, made] = stickyGrid(b, lines, at, (so) => this.stickyFill(so).color)
         ids = made
         return next
       })
@@ -3532,7 +3565,7 @@ export class Editor {
     if (text.trim()) {
       let id = -1
       this.edit((b) => {
-        const [next, newId] = B.addItem(b, B.newItem('sticky', rectFromCenter(at, 200, 200), { text: text.trim() }))
+        const [next, newId] = B.addItem(b, B.newItem('sticky', rectFromCenter(at, 200, 200), { text: text.trim(), ...this.stickyFill(b) }))
         id = newId
         return next
       })
@@ -4071,7 +4104,9 @@ export class Editor {
           ? { text: `Frame ${this.board.items.filter((i) => i.kind === 'frame').length + 1}` }
           : kind === 'comment'
             ? { createdAt: Date.now() }
-            : {}
+            : kind === 'sticky'
+              ? this.stickyFill()
+              : {}
       let b: Board
       ;[b, id] = B.addItem(ds ? D.addDataset(this.board, ds) : this.board, B.newItem(kind, r, extra))
       // A frame goes beneath whatever it was drawn around.
@@ -4145,7 +4180,7 @@ export class Editor {
         return
       }
       const before = this.board
-      const [b, id] = B.addItem(this.board, B.newItem('sticky', rectFromCenter(toWorld(this.camera, screen), 200, 200)))
+      const [b, id] = B.addItem(this.board, B.newItem('sticky', rectFromCenter(toWorld(this.camera, screen), 200, 200), this.stickyFill()))
       this.apply(b)
       this.startEditing(id, { before, created: true })
     }
@@ -4363,6 +4398,12 @@ export class Editor {
     if (!mods.alt) {
       const tool = TOOLS.find((t) => t.key === k)
       if (tool) {
+        // N with the note tool already picked: the next colour for the notes added from now on.
+        if (tool.tool === 'sticky' && this.tool === 'sticky' && !this.readOnly) {
+          this.setStickyColor(nextStickyChoice(this.stickyColor))
+          this.setStatus(`New sticky notes: ${stickyChoiceName(this.stickyColor).toLowerCase()}`)
+          return true
+        }
         this.setTool(tool.tool)
         return true
       }

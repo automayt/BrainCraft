@@ -115,7 +115,8 @@ export function SelectionToolbar() {
   // (The rail ends at 62px, or 94px and 128px where short screens give it two or three columns;
   // the panel is 270px wide, 12px to its right.)
   const rail = editor.viewport.h <= 450 ? 128 : editor.viewport.h <= 660 ? 94 : 62
-  const leftInset = editor.viewport.w > 720 ? (editor.flowPalette ? rail + 292 : rail + 6) : 12
+  // (The pad of note colours is 326px wide.)
+  const leftInset = editor.viewport.w > 720 ? (editor.flowPalette ? rail + 292 : editor.tool === 'sticky' ? rail + 348 : rail + 6) : 12
   const minX = leftInset + width / 2
   // ...and clear of the comments panel or assistant on the right.
   const maxX = editor.viewport.w - editor.rightInset - 12 - width / 2

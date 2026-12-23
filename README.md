@@ -928,6 +928,10 @@ shares live exactly like a board.
   with two fingers to move around and pinch to zoom. Shift+scroll pans
   sideways; zoom to fit, the minimap and pinching on touch screens work too.
 - Sticky notes, text, rectangles, ellipses, frames and a freehand pen.
+- **Note colours**: the sticky note tool (N) opens a pad of colours for the
+  notes you add from then on, however you add them: one colour, or a
+  different one each time. N again takes the next. It's kept in your
+  browser, so in a session each person can write in a colour of their own.
 - **Connectors**: drag the blue dot on a selected item onto another item.
   Drop it on empty space and choose what to make there: another of the same
   (Enter), a rectangle, ellipse, sticky note or text, or a decision diamond

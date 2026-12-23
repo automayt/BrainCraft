@@ -55,6 +55,7 @@ export const SHORTCUTS: [string, [string, string][]][] = [
       ['Right-drag · middle-drag · Space-drag · Shift scroll', 'Pan (a right-click without moving opens the menu)'],
       ['Shift 1 · Ctrl 0', 'Zoom to fit · back to 100%'],
       ['Double-click', 'Edit text, or add a sticky note'],
+      ['N, then N again', 'The sticky note tool and its pad of colours; again for the next colour of new notes'],
       ['Drag the blue dot', 'Connect; drop on empty space to pick what to make there (Enter: another the same)'],
       ['Shift-click · drag a box', 'Select several'],
       ['Arrows (+ Shift)', 'Nudge by 1 (10)'],

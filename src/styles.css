@@ -923,6 +923,35 @@ button.on,
   width: auto;
 }
 
+/* The pad of colours for new sticky notes: eleven across, and a line saying whose they are. */
+.sticky-flyout {
+  width: 326px;
+}
+
+.swatch.pad {
+  border-radius: 5px;
+}
+
+.swatch.mixed {
+  background: conic-gradient(#fff9b1 0 25%, #aad2fa 0 50%, #f6b9e6 0 75%, #cdeba5 0);
+}
+
+.sticky-flyout .flyout-tip strong {
+  color: var(--text);
+}
+
+/* (No keys on a phone.) */
+@media (max-width: 720px) {
+  .sticky-flyout .by-key {
+    display: none;
+  }
+}
+
+/* A panel someone just opened from the rail lies over a message along the top, not under it. */
+.tool-rail:has(.flyout) {
+  z-index: 16;
+}
+
 .swatch-row {
   display: flex;
   gap: 6px;

@@ -8,7 +8,8 @@ import { preloadAi } from './lazyAi'
 import { createPortal } from 'react-dom'
 import { TOOLS, type Tool } from '../editor/Editor'
 import { SHORTCUTS } from './shortcuts'
-import { FLOW_SHAPES, type FlowShape, INKS } from '../model/types'
+import { FILLS, FLOW_SHAPES, type FlowShape, INKS } from '../model/types'
+import { STICKY_MIXED, type StickyChoice } from '../model/stickyColor'
 import { BoardsIcon, CheckIcon, CodeToolIcon, SequenceIcon, CommentsIcon, DrawingIcon, HandDrawnIcon, FitIcon, FlowShapeIcon, HelpIcon, ImageIcon, MenuIcon, MinusIcon, MoreIcon, MoreToolsIcon, PlayIcon, PlusIcon, RedoIcon, SearchIcon, TOOL_ICONS, UndoIcon, AssistantIcon } from './icons'
 import { ink } from './paint'
 import { THEMES } from './theme'
@@ -480,6 +481,8 @@ export function ToolRail() {
         className={`tool has-tip${editor.tool === tool ? ' active' : ''}`}
         aria-label={t.label}
         aria-pressed={editor.tool === tool}
+        // The note tool is the colour its notes will be (taking turns, it stays the usual yellow).
+        style={tool === 'sticky' && editor.stickyColor !== STICKY_MIXED && editor.stickyColor !== FILLS[0][1] ? ({ '--sticky-icon': editor.stickyColor } as React.CSSProperties) : undefined}
         onMouseDown={keepFocus}
         onClick={() => {
           setMore(false)
@@ -487,7 +490,8 @@ export function ToolRail() {
         }}
       >
         {TOOL_ICONS[tool]}
-        <Tip label={t.label} keys={t.key.toUpperCase()} />
+        {/* (The pad of note colours opens right beside its button: the tip would lie over it.) */}
+        {!(tool === 'sticky' && editor.tool === 'sticky') && <Tip label={t.label} keys={t.key.toUpperCase()} />}
       </button>
     )
   }
@@ -545,6 +549,7 @@ export function ToolRail() {
       {place(hand && !more && <HandFlyout onClose={() => setHand(false)} />)}
       {place(!more && editor.flowPalette && <FlowFlyout />)}
       {place(!more && editor.tool === 'pen' && <PenFlyout />)}
+      {place(!more && !hand && editor.tool === 'sticky' && <StickyFlyout />)}
     </nav>
   )
 }
@@ -723,6 +728,35 @@ function HandFlyout({ onClose }: { onClose: () => void }) {
       {option('New objects', 'What you add from now on (just you, in this browser)', editor.drawByHand, () => editor.setDrawByHand(!editor.drawByHand), sketchable ? undefined : 'Alt H')}
       {option('The whole board', 'Everything here and everything added, for everyone', !!editor.board.sketch, () => editor.setBoardSketch(!editor.board.sketch))}
       {!sketchable && <p className="flyout-tip">Select objects first to draw just those by hand.</p>}
+    </div>
+  )
+}
+
+/** The pad of colours for new sticky notes, there while the note tool is picked. */
+function StickyFlyout() {
+  const editor = useEditor()
+  const pad = (choice: StickyChoice, name: string) => (
+    <button
+      key={choice}
+      className={`swatch pad${choice === STICKY_MIXED ? ' mixed' : ''}${editor.stickyColor === choice ? ' active' : ''}`}
+      style={choice === STICKY_MIXED ? undefined : { background: choice }}
+      title={name}
+      aria-label={name}
+      aria-pressed={editor.stickyColor === choice}
+      onMouseDown={keepFocus}
+      onClick={() => editor.setStickyColor(choice)}
+    />
+  )
+  return (
+    <div className="flyout island sticky-flyout" role="group" aria-label="Colour of new sticky notes">
+      <div className="popover-title">New sticky notes</div>
+      <div className="swatch-row">
+        {FILLS.map(([name, color]) => pad(color, name))}
+        {pad(STICKY_MIXED, 'A different colour each time')}
+      </div>
+      <p className="flyout-tip">
+        The colour of the notes you add from now on, however you add them (just you, in this browser).<span className="by-key"> <strong>N</strong> again takes the next one.</span>
+      </p>
     </div>
   )
 }
